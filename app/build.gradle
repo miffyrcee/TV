@@ -18,6 +18,8 @@ android {
 
     defaultConfig {
         applicationId "com.fongmi.android.tv"
+        def appIdSuffix = providers.gradleProperty('tvAppIdSuffix').getOrElse('')
+        if (appIdSuffix) applicationIdSuffix appIdSuffix
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
         versionCode 598

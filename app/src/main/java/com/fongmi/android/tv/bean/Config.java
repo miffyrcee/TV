@@ -82,10 +82,13 @@ public class Config {
     }
 
     public static void delete(String url) {
+        com.fongmi.android.tv.api.config.DepotManager.clearIfMatches(0, url);
+        com.fongmi.android.tv.api.config.DepotManager.clearIfMatches(1, url);
         AppDatabase.get().getConfigDao().delete(url);
     }
 
     public static void delete(String url, int type) {
+        com.fongmi.android.tv.api.config.DepotManager.clearIfMatches(type, url);
         AppDatabase.get().getConfigDao().delete(url, type);
     }
 
@@ -280,6 +283,7 @@ public class Config {
     }
 
     public void delete() {
+        com.fongmi.android.tv.api.config.DepotManager.clearIfMatches(getType(), getUrl());
         AppDatabase.get().getConfigDao().delete(getUrl(), getType());
         History.delete(getId());
         Keep.delete(getId());

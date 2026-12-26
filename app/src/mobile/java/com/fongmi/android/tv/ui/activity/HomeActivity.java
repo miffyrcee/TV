@@ -183,8 +183,8 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     private void initConfig() {
-        VodConfig.get().init().load(getCallback());
-        LiveConfig.get().init().load();
+        VodConfig.get().initStartup().load(getCallback());
+        LiveConfig.get().initStartup().load();
         WallConfig.get().init();
     }
 

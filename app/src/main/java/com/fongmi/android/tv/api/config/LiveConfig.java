@@ -82,10 +82,15 @@ public class LiveConfig extends BaseConfig {
         return config(Config.live());
     }
 
+    public LiveConfig initStartup() {
+        return config(DepotManager.getStartupConfig(LIVE, Config.live()));
+    }
+
     public LiveConfig config(Config config) {
         this.config = config;
         if (config.isEmpty()) return this;
-        this.sync = config.getUrl().equals(VodConfig.getUrl());
+        String vodLast = DepotManager.getLastUrl(VOD);
+        this.sync = config.getUrl().equals(VodConfig.getUrl()) || (!TextUtils.isEmpty(vodLast) && config.getUrl().equals(vodLast));
         return this;
     }
 
@@ -150,6 +155,7 @@ public class LiveConfig extends BaseConfig {
         lives = new ArrayList<>(List.of(live));
         LiveParser.text(live, content.text());
         setHome(config, live, false);
+        DepotManager.onSingleLoaded(LIVE, config);
     }
 
     private void checkJson(Config config, JsonObject object) throws Throwable {
@@ -160,16 +166,19 @@ public class LiveConfig extends BaseConfig {
 
     private void parseDepot(Config config, JsonObject object) throws Throwable {
         List<Depot> items = Depot.arrayFrom(object.getAsJsonArray("urls").toString());
-        List<Config> configs = new ArrayList<>();
-        for (Depot item : items) configs.add(Config.find(item, LIVE));
-        if (configs.isEmpty()) throw new Exception("Depot urls is empty");
-        load(this.config = configs.get(0));
-        Config.delete(config.getUrl());
+        if (items.isEmpty()) throw new Exception("Depot urls is empty");
+        Depot chosen = DepotManager.onDepotLoaded(LIVE, config, items);
+        if (chosen == null) throw new Exception("Depot urls is empty");
+        for (Depot item : DepotManager.getItems(LIVE)) Config.find(item, LIVE);
+        Config target = Config.find(chosen, LIVE);
+        load(this.config = target);
+        this.config.update();
     }
 
     private void parseConfig(Config config, JsonObject object) {
         initList(object);
         initLive(config, object);
+        DepotManager.onSingleLoaded(LIVE, config);
     }
 
     public void parse(JsonObject object) {

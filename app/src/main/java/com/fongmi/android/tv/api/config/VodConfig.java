@@ -78,6 +78,10 @@ public class VodConfig extends BaseConfig {
         return config(Config.vod());
     }
 
+    public VodConfig initStartup() {
+        return config(DepotManager.getStartupConfig(VOD, Config.vod()));
+    }
+
     public VodConfig config(Config config) {
         this.config = config;
         return this;
@@ -174,10 +178,12 @@ public class VodConfig extends BaseConfig {
     }
 
     private void parseDepot(Config config, List<Depot> items) throws Throwable {
-        List<Config> configs = new ArrayList<>();
-        for (Depot item : items) configs.add(Config.find(item, VOD));
-        load(this.config = configs.get(0));
-        Config.delete(config.getUrl());
+        Depot chosen = DepotManager.onDepotLoaded(VOD, config, items);
+        if (chosen == null) throw new Exception("Depot urls is empty");
+        for (Depot item : DepotManager.getItems(VOD)) Config.find(item, VOD);
+        Config target = Config.find(chosen, VOD);
+        load(this.config = target);
+        this.config.update();
     }
 
     private void parseConfig(Config config, JsonObject object) {
@@ -190,6 +196,7 @@ public class VodConfig extends BaseConfig {
         config.setNotice(Json.safeString(object, "notice"));
         config.setDanmaku(Json.safeString(object, "danmaku"));
         config.setService(Service.objectFrom(object.get("service")));
+        DepotManager.onSingleLoaded(VOD, config);
     }
 
     private void initList(JsonObject object) {

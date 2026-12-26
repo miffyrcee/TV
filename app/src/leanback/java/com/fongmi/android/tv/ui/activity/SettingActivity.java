@@ -28,6 +28,7 @@ import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.ConfigDialog;
+import com.fongmi.android.tv.ui.dialog.DepotDialog;
 import com.fongmi.android.tv.ui.dialog.DohDialog;
 import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.LiveDialog;
@@ -115,6 +116,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.liveHome.setOnClickListener(this::onLiveHome);
         mBinding.wall.setOnLongClickListener(this::onWallEdit);
         mBinding.incognito.setOnClickListener(this::setIncognito);
+        mBinding.vodDepot.setOnClickListener(this::onVodDepot);
+        mBinding.liveDepot.setOnClickListener(this::onLiveDepot);
         mBinding.vodHistory.setOnClickListener(this::onVodHistory);
         mBinding.liveHistory.setOnClickListener(this::onLiveHistory);
         mBinding.wallDefault.setOnClickListener(this::setWallDefault);
@@ -207,6 +210,14 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     private void onLiveHome(View view) {
         LiveDialog.create().action().show(this);
+    }
+
+    private void onVodDepot(View view) {
+        DepotDialog.create().vod().show(this);
+    }
+
+    private void onLiveDepot(View view) {
+        DepotDialog.create().live().show(this);
     }
 
     private void onVodHistory(View view) {

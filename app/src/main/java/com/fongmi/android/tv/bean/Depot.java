@@ -17,6 +17,14 @@ public class Depot {
     @SerializedName("name")
     private String name;
 
+    public Depot() {
+    }
+
+    public Depot(String name, String url) {
+        this.name = name;
+        this.url = url;
+    }
+
     public static List<Depot> arrayFrom(String str) {
         Type listType = TypeToken.getParameterized(List.class, Depot.class).getType();
         List<Depot> items = App.gson().fromJson(str, listType);
