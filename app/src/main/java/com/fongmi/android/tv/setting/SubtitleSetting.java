@@ -2,6 +2,8 @@ package com.fongmi.android.tv.setting;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.text.TextUtils;
 import android.view.accessibility.CaptioningManager;
 
 import androidx.annotation.Nullable;
@@ -9,6 +11,9 @@ import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.SubtitleView;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.player.mpv.MpvConfigFile;
+import com.fongmi.android.tv.player.subtitle.ExternalFont;
 import com.github.catvod.utils.Prefers;
 
 public class SubtitleSetting {
@@ -51,21 +56,34 @@ public class SubtitleSetting {
     private static final int DEFAULT_EDGE_TYPE = CaptionStyleCompat.EDGE_TYPE_OUTLINE;
     private static final int DEFAULT_EDGE_COLOR = SUBTITLE_COLOR_BLACK;
     private static final float DEFAULT_SCALE = 1.0f;
-    public static final double DEFAULT_TEXT_SIZE_FRACTION = 0.046;
     private static final float DEFAULT_BITMAP_BRIGHTNESS = 1.0f;
     private static final float DEFAULT_POSITION = 0.0f;
-    private static final float DEFAULT_BOTTOM_PADDING = 0.04f;
     private static final float DEFAULT_TEXT_OPACITY = 1.0f;
     private static final float DEFAULT_EDGE_OPACITY = 1.0f;
     private static final float DEFAULT_BACKGROUND_OPACITY = 1.0f;
-    private static final float DEFAULT_EDGE_WIDTH = 2f;
-    private static final float DEFAULT_SHADOW = 2f;
-    private static final CaptionStyleCompat DEFAULT_STYLE = createCaptionStyle(DEFAULT_TEXT_COLOR, DEFAULT_BACKGROUND_COLOR, DEFAULT_EDGE_TYPE, DEFAULT_EDGE_COLOR);
+    private static final float DEFAULT_EDGE_WIDTH = CaptionStyleCompat.DEFAULT_EDGE_WIDTH;
+    private static final float DEFAULT_SHADOW = CaptionStyleCompat.DEFAULT_SHADOW_OFFSET;
+    private static final float SYSTEM_EDGE_WIDTH = 1.65f;
+    private static final CaptionStyleCompat DEFAULT_STYLE = createCaptionStyle(DEFAULT_TEXT_COLOR, DEFAULT_BACKGROUND_COLOR, DEFAULT_EDGE_TYPE, DEFAULT_EDGE_COLOR, DEFAULT_EDGE_WIDTH, DEFAULT_SHADOW);
     private static final int DEFAULT_SECONDARY_MODE = SECONDARY_MODE_DEFAULT;
     private static final float DEFAULT_SECONDARY_POSITION = 10.0f;
 
+    public static String getSearchToken() {
+        return Prefers.getString("subtitle_search_token", "");
+    }
+
+    public static String getEffectiveToken() {
+        String userToken = getSearchToken();
+        return TextUtils.isEmpty(userToken) ? VodConfig.get().getConfig().getAssrt() : userToken;
+    }
+
+    public static void putSearchToken(String token) {
+        Prefers.put("subtitle_search_token", token);
+    }
+
     public static int getStyleMode() {
-        return Math.clamp(Prefers.getInt("subtitle_style", STYLE_ORIGINAL), STYLE_ORIGINAL, STYLE_CUSTOM);
+        int legacy = Prefers.getBoolean("caption") ? STYLE_SYSTEM : STYLE_ORIGINAL;
+        return Math.clamp(Prefers.getInt("subtitle_style", legacy), STYLE_ORIGINAL, STYLE_CUSTOM);
     }
 
     public static void putStyleMode(int style) {
@@ -81,7 +99,9 @@ public class SubtitleSetting {
     }
 
     public static float getScale() {
-        return Math.clamp(Prefers.getFloat("subtitle_scale", DEFAULT_SCALE), MIN_SCALE, MAX_SCALE);
+        float textSize = Prefers.getFloat("subtitle_text_size");
+        float legacy = textSize == 0 ? DEFAULT_SCALE : textSize / SubtitleView.DEFAULT_TEXT_SIZE_FRACTION;
+        return Math.clamp(Prefers.getFloat("subtitle_scale", legacy), MIN_SCALE, MAX_SCALE);
     }
 
     public static float getAppliedScale() {
@@ -111,7 +131,9 @@ public class SubtitleSetting {
     }
 
     public static float getPosition() {
-        return Math.clamp(Prefers.getFloat("subtitle_position", DEFAULT_POSITION), MIN_POSITION, MAX_POSITION);
+        float value = Prefers.getFloat("subtitle_position", DEFAULT_POSITION);
+        if (value != 0 && Math.abs(value) < 0.5f) value *= 100.0f;
+        return Math.clamp(value, MIN_POSITION, MAX_POSITION);
     }
 
     public static void putPosition(float value) {
@@ -214,12 +236,28 @@ public class SubtitleSetting {
         return Math.clamp(Prefers.getFloat("subtitle_secondary_position", DEFAULT_SECONDARY_POSITION), MIN_SECONDARY_POSITION, MAX_SECONDARY_POSITION);
     }
 
-    public static float getBottomPosition(boolean secondary) {
-        return (secondary ? 100.0f - getSecondaryPosition() : getPosition()) / 100.0f;
-    }
-
     public static void putSecondaryPosition(float value) {
         Prefers.put("subtitle_secondary_position", Math.clamp(value, MIN_SECONDARY_POSITION, MAX_SECONDARY_POSITION));
+    }
+
+    @Nullable
+    public static ExternalFont.Item getFont() {
+        return ExternalFont.find(Prefers.getString("subtitle_font", ""), MpvConfigFile.getSubtitleFontsDirectory());
+    }
+
+    public static void putFont(@Nullable ExternalFont.Item font) {
+        Prefers.put("subtitle_font", font == null ? "" : font.storageKey());
+    }
+
+    @Nullable
+    public static String getFontFamily() {
+        ExternalFont.Item font = getFont();
+        return font == null ? null : font.familyName();
+    }
+
+    @Nullable
+    private static Typeface getTypeface() {
+        return ExternalFont.getTypeface(getFont());
     }
 
     private static float getOpacity(String key, float defaultValue) {
@@ -238,8 +276,20 @@ public class SubtitleSetting {
         return getStyleMode() != STYLE_ORIGINAL;
     }
 
+    public static boolean isScaleForced() {
+        return getScale() != DEFAULT_SCALE;
+    }
+
+    public static boolean isScaleApplied() {
+        return isSystemStyle() || isScaleForced();
+    }
+
+    public static boolean isPositionSet() {
+        return getPosition() != DEFAULT_POSITION;
+    }
+
     public static CaptionStyleCompat getStyle() {
-        return getBaseStyle();
+        return withTypeface(getBaseStyle(), getTypeface());
     }
 
     private static CaptionStyleCompat getBaseStyle() {
@@ -251,27 +301,34 @@ public class SubtitleSetting {
     }
 
     private static CaptionStyleCompat getCustomStyle() {
-        return createCaptionStyle(getTextColor(), getBackgroundColor(), getEdgeType(), getEdgeColor());
+        return createCaptionStyle(getTextColor(), getBackgroundColor(), getEdgeType(), getEdgeColor(), getEdgeWidth(), getShadow());
     }
 
     private static CaptionStyleCompat getSystemStyle() {
         CaptioningManager manager = (CaptioningManager) App.get().getSystemService(Context.CAPTIONING_SERVICE);
         CaptionStyleCompat style = manager == null ? CaptionStyleCompat.DEFAULT : CaptionStyleCompat.createFromCaptionStyle(manager.getUserStyle());
         int backgroundColor = style.edgeType == CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW ? Color.TRANSPARENT : style.backgroundColor;
-        return createCaptionStyle(style.foregroundColor, backgroundColor, style.edgeType, style.edgeColor);
+        return createCaptionStyle(style.foregroundColor, backgroundColor, style.edgeType, style.edgeColor, SYSTEM_EDGE_WIDTH, DEFAULT_SHADOW);
     }
 
-    private static CaptionStyleCompat createCaptionStyle(int foregroundColor, int backgroundColor, int edgeType, int edgeColor) {
-        return new CaptionStyleCompat(foregroundColor, backgroundColor, Color.TRANSPARENT, edgeType, edgeColor, null);
+    private static CaptionStyleCompat createCaptionStyle(int foregroundColor, int backgroundColor, int edgeType, int edgeColor, float edgeWidth, float shadowOffset) {
+        return new CaptionStyleCompat(foregroundColor, backgroundColor, Color.TRANSPARENT, edgeType, edgeColor, null, edgeWidth, shadowOffset);
+    }
+
+    private static CaptionStyleCompat withTypeface(CaptionStyleCompat style, @Nullable Typeface typeface) {
+        if (typeface != null) style = new CaptionStyleCompat(style.foregroundColor, style.backgroundColor, style.windowColor, style.edgeType, style.edgeColor, typeface, style.edgeWidth, style.shadowOffset);
+        return style;
     }
 
     public static void applyStyle(@Nullable SubtitleView subtitleView) {
         if (subtitleView == null) return;
+        subtitleView.reset();
         subtitleView.setStyle(getStyle());
         subtitleView.setApplyEmbeddedStyles(!isStyleForced());
         subtitleView.setApplyEmbeddedFontSizes(true);
-        subtitleView.setBottomPaddingFraction(Math.clamp(DEFAULT_BOTTOM_PADDING + getBottomPosition(false), 0f, 1f));
-        subtitleView.setFractionalTextSize(getAppliedScale() * (float) DEFAULT_TEXT_SIZE_FRACTION);
+        subtitleView.setBitmapSubtitleBrightness(getBitmapBrightness());
+        if (isScaleApplied()) subtitleView.setTextSizeScale(getAppliedScale());
+        if (isPositionSet()) subtitleView.setBottomPosition(getPosition() / 100.0f);
     }
 
     public static void resetAdjust() {
@@ -292,6 +349,7 @@ public class SubtitleSetting {
         Prefers.put("subtitle_edge_opacity", DEFAULT_EDGE_OPACITY);
         Prefers.put("subtitle_edge_width", DEFAULT_EDGE_WIDTH);
         Prefers.put("subtitle_shadow", DEFAULT_SHADOW);
+        putFont(null);
     }
 
     public static void resetAdvanced() {

@@ -7,13 +7,16 @@ import android.os.Process;
 
 import androidx.annotation.Keep;
 
+import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
+import com.github.catvod.utils.RuntimeModule;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,7 +38,7 @@ public class NodeService extends ContextWrapper {
     public static final String EXTRA_TOKEN = "token";
     private static final String HEADER_TOKEN = "X-CatVod-Token";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
-    private static final OkHttpClient CLIENT = NodeHttp.loopbackBuilder().connectTimeout(2, TimeUnit.SECONDS).readTimeout(2, TimeUnit.SECONDS).writeTimeout(2, TimeUnit.SECONDS).build();
+    private static final OkHttpClient CLIENT = OkHttp.client().newBuilder().proxy(Proxy.NO_PROXY).connectTimeout(2, TimeUnit.SECONDS).readTimeout(2, TimeUnit.SECONDS).writeTimeout(2, TimeUnit.SECONDS).build();
 
     private final AtomicBoolean started = new AtomicBoolean();
 
@@ -57,6 +60,7 @@ public class NodeService extends ContextWrapper {
 
     private void start(String index, String config, String data, int bridgePort, String token) {
         String message;
+        RuntimeModule.MissingException missing = null;
         try {
             File indexFile = requirePrivateFile(index);
             File configFile = requirePrivateFile(config);
@@ -64,22 +68,23 @@ public class NodeService extends ContextWrapper {
             int code = startRuntime(indexFile, configFile, dataDir, bridgePort, token);
             message = "Node exited with code " + code;
         } catch (Throwable e) {
+            missing = RuntimeModule.MissingException.find(e);
             message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
         }
-        reportError(bridgePort, token, message);
+        reportError(bridgePort, token, message, missing);
         Process.killProcess(Process.myPid());
     }
 
     private int startRuntime(File indexFile, File configFile, File dataDir, int bridgePort, String token) throws IOException {
         File bootstrap = extractBootstrap();
-        // 内嵌 Node.js：原生库直接在 APK lib/ 里，System.loadLibrary 即可
-        NodeEmbedded.load();
-        String library = NodeEmbedded.libraryPath(this);
+        RuntimeModule.NODEJS.clean();
+        RuntimeModule.NODEJS.load(path -> System.load(path));
+        File library = RuntimeModule.NODEJS.getLoadedFile();
         String[] arguments = {
                 "node", bootstrap.getAbsolutePath(),
                 indexFile.getAbsolutePath(), configFile.getAbsolutePath(),
                 dataDir.getAbsolutePath(), String.valueOf(bridgePort), token,
-                library
+                library == null ? "" : library.getAbsolutePath()
         };
         return startNodeWithArguments(arguments);
     }
@@ -105,18 +110,22 @@ public class NodeService extends ContextWrapper {
     }
 
     private File extractBootstrap() throws IOException {
-        return NodeEmbedded.extractBootstrap(this);
+        File target = new File(getFilesDir(), "nodejs/runtime/bootstrap-v1.js");
+        String bootstrap = RuntimeModule.NODEJS.readAsset("nodejs/bootstrap.js");
+        Path.writeAtomically(target, bootstrap.getBytes(StandardCharsets.UTF_8));
+        return target;
     }
 
-    private void reportError(int port, String token, String message) {
+    private void reportError(int port, String token, String message, RuntimeModule.MissingException missing) {
         if (port <= 0) return;
-        try (Response ignored = CLIENT.newCall(errorRequest(port, token, message)).execute()) {
+        try (Response ignored = CLIENT.newCall(errorRequest(port, token, message, missing)).execute()) {
         } catch (Exception ignored) {
         }
     }
 
-    private Request errorRequest(int port, String token, String message) throws JSONException {
+    private Request errorRequest(int port, String token, String message, RuntimeModule.MissingException missing) throws JSONException {
         JSONObject options = new JSONObject().put("token", token).put("message", message);
+        if (missing != null) options.put("missingModule", missing.module.id);
         JSONObject body = new JSONObject().put("action", "nodeError").put("opt", options);
         byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
         return new Request.Builder().url("http://127.0.0.1:" + port + "/msg").header(HEADER_TOKEN, token).post(RequestBody.create(bytes, JSON)).build();

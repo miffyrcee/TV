@@ -126,7 +126,7 @@ public final class SpiderTest implements Process, AutoCloseable {
     private static JSONObject formatPython(JSONObject body) throws Exception {
         String text = body.getString("text");
         if (text.getBytes(StandardCharsets.UTF_8).length > SpiderSource.MAX_BYTES) throw new IllegalArgumentException("Source exceeds 2 MiB");
-        return new JSONObject().put("text", new com.fongmi.chaquo.RuntimeEntry().format(text));
+        return new JSONObject().put("text", RuntimeModule.PYTHON.entry(PythonRuntime.class).format(text));
     }
 
     private synchronized JSONObject create() throws Exception {
@@ -347,7 +347,7 @@ public final class SpiderTest implements Process, AutoCloseable {
 
         synchronized JSONObject play(JSONObject body) throws Exception {
             requireIdle();
-            if (runtime == null || !runtime.isLoaded() || !state.equals("done") || !method.equals("playerContent") || !output.equals(body.getString("result"))) throw new IllegalStateException("Run playerContent successfully before sending its result");
+            if (runtime == null || !runtime.isLoaded() || !state.equals("done") || !method.equals("play") || !output.equals(body.getString("result"))) throw new IllegalStateException("Run play successfully before sending its result");
             Result result = Result.fromJson(output);
             if (result.getUrl().isEmpty()) throw new IllegalArgumentException("Playback URL is empty");
             ServerEvent.push(runtime.preview(output));

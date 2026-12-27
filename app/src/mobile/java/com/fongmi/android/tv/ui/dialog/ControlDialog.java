@@ -98,7 +98,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
     }
 
     private void setSpeed(@NonNull Slider slider, float value, boolean fromUser) {
-        if (fromUser) player.setSpeed(value);
+        if (fromUser) SpeedSetting.putPlayback(player.setSpeed(value));
     }
 
     private void setParse() {
@@ -132,7 +132,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
 
     public void setPlayer() {
         SliderUtil.setValue(binding.speed, player.getSpeed());
-        binding.player.setVisibility(parent.control.action.player.getVisibility());
+        binding.player.setText(parent.control.action.player.getText());
         binding.danmaku.setVisibility(parent.control.action.danmaku.getVisibility());
     }
 

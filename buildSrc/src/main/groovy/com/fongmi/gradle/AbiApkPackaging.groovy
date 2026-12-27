@@ -6,27 +6,18 @@ import org.gradle.api.tasks.Copy
 
 class AbiApkPackaging {
 
-    static final Map<String, String> ABI_FLAVORS = [arm64: 'arm64-v8a', arm32: 'armeabi-v7a', x64: 'x86_64'].asImmutable()
+    static final Map<String, String> ABI_FLAVORS = [arm64: 'arm64-v8a', arm32: 'armeabi-v7a'].asImmutable()
     static final List<String> PYTHON_LIBRARIES = ['libchaquopy_java.so', 'libcrypto_chaquopy.so', 'libcrypto_python.so', 'libpython3.10.so', 'libpython3.so', 'libsqlite3_chaquopy.so', 'libsqlite3_python.so', 'libssl_chaquopy.so', 'libssl_python.so'].asImmutable()
     static final List<String> THUNDER_LIBRARIES = ['libxl_stat.so', 'libxl_thunder_sdk.so'].asImmutable()
-    // 内置 libmpv AAR（app/libs/libmpv.aar）自带 libmpv.so + libplayer.so，二者都要随 APK 打包，故不再排除
-    static final List<String> MPV_LIBRARIES = [].asImmutable()
-    static final List<String> SILERO_LIBRARIES = ['libonnxruntime.so', 'libonnxruntime4j_jni.so'].asImmutable()
+    static final List<String> MPV_LIBRARIES = ['libmpv.so', 'libplayer.so'].asImmutable()
     static final Map<String, Map> RUNTIME_PROFILES = [
-        python: [packageName: 'com.fongmi.runtime.python', compatibilityId: 'catvod-python-plugin-v4', entryClass: 'com.fongmi.chaquo.RuntimeEntry', library: 'libchaquopy_java.so', label: 'Python', property: 'tvPython'],
-        nodejs: [packageName: 'com.fongmi.runtime.nodejs', compatibilityId: 'catvod-nodejs-plugin-v3', entryClass: 'com.fongmi.nodejs.RuntimeEntry', library: 'libnode.so', label: 'Node.js', property: 'tvNodeJs'],
-        quickjs: [packageName: 'com.fongmi.runtime.quickjs', compatibilityId: 'fongmi-quickjs-ng-0.17-v13', entryClass: 'com.fongmi.quickjs.RuntimeEntry', library: 'libquickjs-wrapper.so', label: 'QuickJS', property: 'tvQuickJs'],
+        python: [packageName: 'com.fongmi.runtime.python', compatibilityId: 'catvod-python-plugin-v2', entryClass: 'com.fongmi.chaquo.RuntimeEntry', library: 'libchaquopy_java.so', label: 'Python', property: 'tvPython'],
+        nodejs: [packageName: 'com.fongmi.runtime.nodejs', compatibilityId: 'catvod-nodejs-plugin-v2', entryClass: 'com.fongmi.nodejs.RuntimeEntry', library: 'libnode.so', label: 'Node.js', property: 'tvNodeJs'],
+        quickjs: [packageName: 'com.fongmi.runtime.quickjs', compatibilityId: 'fongmi-quickjs-ng-0.17-v11', entryClass: 'com.fongmi.quickjs.RuntimeEntry', library: 'libquickjs-wrapper.so', label: 'QuickJS', property: 'tvQuickJs'],
         thunder: [packageName: 'com.fongmi.runtime.thunder', compatibilityId: 'catvod-thunder-plugin-v1', entryClass: 'com.xunlei.downloadlib.RuntimeEntry', library: 'libxl_thunder_sdk.so', label: 'Thunder', property: 'tvThunder'],
         bdj: [packageName: 'com.fongmi.runtime.bdj', compatibilityId: 'libbluray-1.4.1-openjdk8-zero-v1', archive: 'assets/bdj/runtime.zip', label: 'BD-J', property: 'tvBdj'],
-        mpv: [packageName: 'com.fongmi.runtime.mpv', compatibilityId: 'mpv-jni-ffmpeg-shared-v1', library: 'libplayer.so', label: 'mpv', property: 'tvMpv'],
-        ocr: [packageName: 'com.fongmi.runtime.ocr', compatibilityId: 'subtitle-ocr-mlkit-v1', entryClass: 'com.fongmi.ocr.RuntimeEntry', library: 'libmlkit_google_ocr_pipeline.so', label: 'OCR', property: 'tvOcr'],
-        silero: [packageName: 'com.fongmi.runtime.silero', compatibilityId: 'speech-silero-v1', entryClass: 'com.fongmi.silero.RuntimeEntry', library: 'libonnxruntime4j_jni.so', label: 'Silero', property: 'tvSilero'],
-        newpipe: [packageName: 'com.fongmi.runtime.newpipe', compatibilityId: 'youtube-newpipe-v2', entryClass: 'com.fongmi.newpipe.RuntimeEntry', label: 'NewPipe', property: 'tvNewPipe']
+        mpv: [packageName: 'com.fongmi.runtime.mpv', compatibilityId: 'mpv-jni-ffmpeg-shared-v1', library: 'libplayer.so', label: 'mpv', property: 'tvMpv']
     ].asImmutable()
-
-    static boolean stagesRuntimeJni(String module) {
-        return !(module in ['python', 'nodejs', 'thunder', 'ocr', 'silero', 'newpipe'])
-    }
 
     static void configure(Project project, Object apkArtifact) {
         rejectRetiredModes(project)
@@ -35,22 +26,32 @@ class AbiApkPackaging {
         components.onVariants(components.selector().all()) { variant ->
             def device = variant.productFlavors.find { it.first == 'device' }?.second
             if (!device) throw new GradleException("Missing device flavor for ${variant.name}")
-            variant.outputs.each { output -> configureOutput(variant, device, output) }
-            configureNativeLibraries(variant)
+            def abis = configureOutputs(variant, device)
+            configureNativeLibraries(project, variant, abis)
             if (variant.buildType == 'release') configureReleaseExport(project, variant, device, apkArtifact)
         }
     }
 
-    private static void configureOutput(def variant, String device, def output) {
+    private static List<String> configureOutputs(def variant, String device) {
+        return variant.outputs.collect { output -> configureOutput(variant, device, output) }
+    }
+
+    private static String configureOutput(def variant, String device, def output) {
         def abi = output.filters.find { it.filterType.toString() == 'ABI' }?.identifier
         if (!ABI_FLAVORS.containsValue(abi)) throw new GradleException("Missing or unsupported ABI for ${variant.name}")
         output.outputFileName.set(hostFileName(device, abi, variant.buildType))
+        return abi
     }
 
-    private static void configureNativeLibraries(def variant) {
-        // 内嵌 Node.js 后 libnode.so / libnodebridge.so 必须随 APK 打包（和 libchaquopy_java.so 一样），不再排除
-        variant.packaging.jniLibs.excludes.addAll((THUNDER_LIBRARIES + MPV_LIBRARIES + [RUNTIME_PROFILES.quickjs.library]).collect { "**/${it}".toString() })
+    private static void configureNativeLibraries(Project project, def variant, List<String> abis) {
+        variant.packaging.jniLibs.excludes.addAll((THUNDER_LIBRARIES + MPV_LIBRARIES + [RUNTIME_PROFILES.nodejs.library, RUNTIME_PROFILES.quickjs.library]).collect { "**/${it}".toString() })
         variant.packaging.jniLibs.keepDebugSymbols.add('**/libc++_shared.so')
+        def validation = project.tasks.register("verify${variant.name.capitalize()}MpvNative", VerifyMpvNativeTask) { task ->
+            task.mpvArchive.set(project.layout.projectDirectory.file('libs/lib-mpvplayer-release.aar'))
+            task.ffmpegArchive.set(project.layout.projectDirectory.file('libs/lib-decoder-ffmpeg-release.aar'))
+            task.abis.set(abis)
+        }
+        project.tasks.matching { it.name == "merge${variant.name.capitalize()}NativeLibs" }.configureEach { it.dependsOn(validation) }
     }
 
     private static void configureReleaseExport(Project project, def variant, String device, Object apkArtifact) {

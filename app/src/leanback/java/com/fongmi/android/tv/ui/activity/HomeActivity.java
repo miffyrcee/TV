@@ -7,7 +7,6 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -31,7 +30,6 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
 import com.fongmi.android.tv.api.node.NodeRuntime;
 import com.fongmi.android.tv.bean.Cache;
-import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Func;
 import com.fongmi.android.tv.bean.History;
@@ -59,7 +57,6 @@ import com.fongmi.android.tv.ui.custom.CustomSelector;
 import com.fongmi.android.tv.ui.custom.CustomTitleView;
 import com.fongmi.android.tv.ui.dialog.LocalConnectDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
-import com.fongmi.android.tv.ui.presenter.CategoryPresenter;
 import com.fongmi.android.tv.ui.presenter.FuncPresenter;
 import com.fongmi.android.tv.ui.presenter.HeaderPresenter;
 import com.fongmi.android.tv.ui.presenter.HistoryPresenter;
@@ -83,7 +80,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
-public class HomeActivity extends BaseActivity implements CustomTitleView.Listener, VodPresenter.OnClickListener, FuncPresenter.OnClickListener, HistoryPresenter.OnClickListener, CategoryPresenter.OnClickListener {
+public class HomeActivity extends BaseActivity implements CustomTitleView.Listener, VodPresenter.OnClickListener, FuncPresenter.OnClickListener, HistoryPresenter.OnClickListener {
 
     private static final String STATE_ACTION_HANDLED = "action_handled";
     private static volatile int instanceCount;
@@ -95,11 +92,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private ActivityHomeBinding mBinding;
     private ArrayObjectAdapter mHistoryAdapter;
     private ArrayObjectAdapter mFuncAdapter;
-    private ArrayObjectAdapter mCategoryAdapter;
-    private ArrayObjectAdapter mStickyCategoryAdapter;
     private ArrayObjectAdapter mAdapter;
-    private ListRow mCategoryRow;
-    private int mCategoryRowIndex = -1;
     private HistoryPresenter mPresenter;
     private VodPresenter mVodPresenter;
     private SiteViewModel mViewModel;
@@ -150,6 +143,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         mResult = Result.empty();
         mClock = Clock.create(mBinding.clock);
         mBinding.progressLayout.showProgress();
+        Updater.get().start(this, false);
         setRecyclerView();
         setViewModel();
         setAdapter();
@@ -192,65 +186,9 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         selector.addPresenter(Vod.class, new VodPresenter(this, Style.list()));
         selector.addPresenter(ListRow.class, new CustomRowPresenter(16), VodPresenter.class);
         selector.addPresenter(ListRow.class, new CustomRowPresenter(16), FuncPresenter.class);
-        selector.addPresenter(ListRow.class, new CustomRowPresenter(12, FocusHighlight.ZOOM_FACTOR_NONE), CategoryPresenter.class);
         selector.addPresenter(ListRow.class, new CustomRowPresenter(16, FocusHighlight.ZOOM_FACTOR_SMALL, HorizontalGridView.FOCUS_SCROLL_ALIGNED), HistoryPresenter.class);
         mBinding.recycler.setAdapter(new ItemBridgeAdapter(mAdapter = new ArrayObjectAdapter(selector)));
         mBinding.recycler.setVerticalSpacing(ResUtil.dp2px(16));
-        mBinding.category.setHorizontalSpacing(ResUtil.dp2px(12));
-        mBinding.category.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
-        mBinding.category.setAdapter(new ItemBridgeAdapter(mStickyCategoryAdapter = new ArrayObjectAdapter(new CategoryPresenter(this))));
-        mBinding.recycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                updateStickyCategory();
-            }
-        });
-    }
-
-    /** 首页向下翻动时隐藏「点播/直播」那行图标文字，把站点分类条置顶显示。 */
-    private void updateStickyCategory() {
-        boolean hasCategory = mCategoryAdapter != null && mCategoryAdapter.size() > 0;
-        int first = firstVisiblePosition();
-        boolean show = hasCategory && first > 0;
-        mBinding.category.setVisibility(show ? View.VISIBLE : View.GONE);
-        mBinding.toolbar.setVisibility(first == 0 ? View.VISIBLE : View.GONE);
-    }
-
-    private int firstVisiblePosition() {
-        RecyclerView.LayoutManager manager = mBinding.recycler.getLayoutManager();
-        if (manager instanceof androidx.recyclerview.widget.LinearLayoutManager linear) return linear.findFirstVisibleItemPosition();
-        return 0;
-    }
-
-    /** 站点分类（点播/直播下面那一行，以及滚动后的置顶条）：点一下直接进该分类。 */
-    private void setCategories(Result result) {
-        List<Class> types = result == null ? new ArrayList<>() : result.getTypes();
-        if (mCategoryAdapter == null) mCategoryAdapter = new ArrayObjectAdapter(new CategoryPresenter(this));
-        mCategoryAdapter.setItems(types, new BaseDiffCallback<Class>());
-        mStickyCategoryAdapter.setItems(types, new BaseDiffCallback<Class>());
-        boolean hasRow = mCategoryRowIndex != -1 && mCategoryRowIndex < mAdapter.size();
-        if (types.isEmpty()) {
-            if (hasRow) mAdapter.removeItems(mCategoryRowIndex, 1);
-            mCategoryRowIndex = -1;
-        } else if (hasRow) {
-            mAdapter.notifyArrayItemRangeChanged(mCategoryRowIndex, 1);
-        } else {
-            mCategoryRow = new ListRow(mCategoryAdapter);
-            mCategoryRowIndex = Math.min(mAdapter.size(), getFuncIndex() + 1);
-            mAdapter.add(mCategoryRowIndex, mCategoryRow);
-        }
-        updateStickyCategory();
-    }
-
-    private int getFuncIndex() {
-        return 0;
-    }
-
-    @Override
-    public void onItemClick(Class item) {
-        if (mResult == null || mResult.getTypes().isEmpty()) return;
-        int position = Math.max(0, mResult.getTypes().indexOf(item));
-        VodActivity.start(this, getHome().getKey(), mResult, position);
     }
 
     private void setViewModel() {
@@ -260,8 +198,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void onResult(Result result) {
-        clearRecommendations();
-        setCategories(result);
+        mAdapter.remove("progress");
         addVideo(mResult = result);
         Cache.clear().put(result);
     }
@@ -354,16 +291,12 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     private void getVideo() {
         mResult = Result.empty();
-        if (mAdapter.indexOf("progress") == -1) {
-            clearRecommendations();
-            mAdapter.add("progress");
-        }
-        mViewModel.homeContent();
-    }
-
-    private void clearRecommendations() {
         int index = getRecommendIndex();
-        if (mAdapter.size() > index) mAdapter.removeItems(index, mAdapter.size() - index);
+        boolean gone = mAdapter.indexOf("progress") == -1;
+        boolean hasItem = gone && mAdapter.size() > index;
+        if (hasItem) mAdapter.removeItems(index, mAdapter.size() - index);
+        if (gone) mAdapter.add("progress");
+        mViewModel.homeContent();
     }
 
     private void addVideo(Result result) {
@@ -391,7 +324,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         if (LiveConfig.hasUrl()) items.add(Func.create(R.string.home_live));
         items.add(Func.create(R.string.home_search));
         items.add(Func.create(R.string.home_keep));
-        items.add(Func.create(R.string.home_history));
         items.add(Func.create(R.string.home_push));
         items.add(Func.create(R.string.home_setting));
         mFuncAdapter.setItems(items, new BaseDiffCallback<Func>());
@@ -471,12 +403,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
-    public void onHomeContent(RefreshEvent.HomeContent event) {
-        Site site = getHome();
-        if (event.matchesSite(site.getKey())) mViewModel.refreshHomeContent(site);
-    }
-
-    @Subscribe(threadMode = ThreadMode.MAIN)
     public void onServerEvent(ServerEvent event) {
         switch (event.type()) {
             case SEARCH:
@@ -513,7 +439,6 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         if (item.getResId() == R.string.home_vod) VodActivity.start(this, mResult);
         else if (item.getResId() == R.string.home_live) LiveActivity.start(this);
         else if (item.getResId() == R.string.home_keep) KeepActivity.start(this);
-        else if (item.getResId() == R.string.home_history) HistoryActivity.start(this);
         else if (item.getResId() == R.string.home_push) LocalConnectDialog.show(this, "push");
         else if (item.getResId() == R.string.home_search) SearchActivity.start(this);
         else if (item.getResId() == R.string.home_setting) SettingActivity.start(this);
@@ -523,7 +448,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     public void onItemClick(Vod item) {
         if (item.isAction()) mViewModel.action(getHome().getKey(), item.getAction());
         else if (getHome().isIndex()) CollectActivity.start(this, item.getName());
-        else VideoActivity.start(this, getHome().getKey(), item, null);
+        else VideoActivity.start(this, getHome().getKey(), item.getId(), item.getName(), item.getPic());
     }
 
     @Override
@@ -603,7 +528,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Override
     protected void onDestroy() {
-        if (--instanceCount == 0 && !isChangingConfigurations()) {
+        if (--instanceCount == 0) {
             BackupManager.backup();
             releaseResources();
         }
@@ -614,7 +539,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         if (isRunning() || PlaybackService.isRunning()) return;
         DLNARendererService.stop(App.get());
         LiveConfig.get().clear();
-        VodConfig.get().destroy();
+        VodConfig.get().clear();
         OkHttp.get().clear();
         Source.get().exit();
         Server.get().stop();

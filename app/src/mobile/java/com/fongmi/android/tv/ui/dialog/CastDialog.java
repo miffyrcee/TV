@@ -5,7 +5,6 @@ import android.os.Bundle;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
-import androidx.fragment.app.FragmentManager;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 
@@ -20,11 +19,11 @@ import com.fongmi.android.tv.dlna.DLNACast;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.server.Server;
-import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
-import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Path;
+import com.github.catvod.utils.Util;
 
 import java.io.IOException;
 
@@ -38,6 +37,7 @@ public class CastDialog extends DeviceDialog {
     private final OkHttpClient client;
 
     private CastVideo video;
+    private boolean fm;
 
     public CastDialog() {
         client = OkHttp.client(Constant.TIMEOUT_SYNC);
@@ -52,55 +52,49 @@ public class CastDialog extends DeviceDialog {
     }
 
     private static CastDialog createInternal(PlayerManager player, boolean app) {
-        CastVideo video = CastVideo.create(player, app ? player.getPosition() : C.TIME_UNSET);
-        Bundle args = new Bundle();
-        args.putBoolean("app", app);
-        args.putString("video", App.gson().toJson(video));
-        if (app) args.putString("config", Config.vod().toString());
         CastDialog dialog = new CastDialog();
+        dialog.fm = app;
+        dialog.video = CastVideo.create(player, dialog.fm ? player.getPosition() : C.TIME_UNSET);
+        Bundle args = new Bundle();
+        args.putBoolean("app", dialog.fm);
+        args.putString("video", App.gson().toJson(dialog.video));
+        args.putString("config", Config.vod().toString());
         dialog.setArguments(args);
         return dialog;
     }
 
     public CastDialog history(History history) {
         String id = history.getVodId();
-        String url = CastVideo.toRemoteUrl(id.startsWith("/") ? "file://" + id : id);
-        if (!id.equals(url)) {
-            history = history.copy();
-            history.setKey(history.getKey().replace(id, url));
-            if (id.equals(history.getEpisodeUrl())) history.setEpisodeUrl(url);
-        }
-        requireArguments().putString("history", history.toString());
+        String fd = history.getVodId();
+        if (fd.startsWith("/")) fd = Server.get().getAddress() + "/file" + fd.replace(Path.rootPath(), "");
+        if (fd.startsWith("file")) fd = Server.get().getAddress() + "/" + fd.replace(Path.rootPath(), "").replace("://", "");
+        if (fd.contains("127.0.0.1")) fd = fd.replace("127.0.0.1", Util.getIp());
+        requireArguments().putString("history", history.toString().replace(id, fd));
         return this;
     }
 
     public void show(FragmentActivity activity) {
-        FragmentManager manager = activity.getSupportFragmentManager();
-        if (manager.isStateSaved()) return;
-        for (Fragment fragment : manager.getFragments()) if (fragment instanceof CastDialog) return;
-        show(manager, null);
-    }
-
-    @Override
-    protected boolean usesSideSheet() {
-        return Util.isFullscreenLand(requireActivity());
+        for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof CastDialog) return;
+        show(activity.getSupportFragmentManager(), null);
     }
 
     @Override
     protected boolean includeAppDevices() {
-        return requireArguments().getBoolean("app");
+        return fm;
+    }
+
+    @Override
+    protected void initView() {
+        Bundle args = requireArguments();
+        fm = args.getBoolean("app");
+        video = App.gson().fromJson(args.getString("video"), CastVideo.class);
+        super.initView();
+        binding.title.setText(R.string.device_cast_title);
     }
 
     @Override
     protected boolean includeDlnaDevices() {
         return true;
-    }
-
-    @Override
-    protected void initView() {
-        video = App.gson().fromJson(requireArguments().getString("video"), CastVideo.class);
-        super.initView();
-        binding.title.setText(R.string.device_cast_title);
     }
 
     @Override
@@ -117,16 +111,9 @@ public class CastDialog extends DeviceDialog {
         else OkHttp.newCall(client, item.getIp().concat("/action?do=cast"), buildBody()).enqueue(callback);
     }
 
-    private PlayerManager getSourcePlayer() {
-        PlaybackService service = Server.get().getService();
-        PlayerManager player = service == null ? null : service.player();
-        if (player == null || player.isReleased() || player.isEmpty()) return null;
-        return video.equals(CastVideo.create(player, video.position())) ? player : null;
-    }
-
     private Callback getCallback(int id) {
-        PlayerManager player = getSourcePlayer();
-        MediaItem source = player == null ? null : player.getCurrentMediaItem();
+        PlayerManager player = Server.get().getService() == null ? null : Server.get().getService().player();
+        MediaItem source = player != null && !player.isEmpty() && video.equals(CastVideo.create(player, video.position())) ? player.getCurrentMediaItem() : null;
         return new Callback() {
             @Override
             public void success() {
@@ -160,17 +147,9 @@ public class CastDialog extends DeviceDialog {
         };
     }
 
-    private History getCastHistory() {
-        History history = History.objectFrom(requireArguments().getString("history"));
-        PlayerManager player = getSourcePlayer();
-        if (player != null) history.setPosition(player.getPosition());
-        return history;
-    }
-
     private FormBody buildBody() {
-        History history = getCastHistory();
         Bundle args = requireArguments();
-        return new FormBody.Builder().add("device", Device.get().toString()).add("config", args.getString("config")).add("history", history.toString()).build();
+        return new FormBody.Builder().add("device", Device.get().toString()).add("config", args.getString("config")).add("history", args.getString("history")).build();
     }
 
     public interface Listener {

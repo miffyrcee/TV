@@ -10,22 +10,37 @@ import androidx.annotation.StringRes;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.bean.Track;
 import com.fongmi.android.tv.databinding.AdapterTrackBinding;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.textview.MaterialTextView;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.ViewHolder> {
 
+    private final OnClickListener listener;
     private final List<TrackItem> mItems;
 
-    public TrackAdapter(List<TrackItem> items) {
-        this.mItems = List.copyOf(items);
+    public TrackAdapter(OnClickListener listener) {
+        this.listener = listener;
+        this.mItems = new ArrayList<>();
+    }
+
+    public interface OnClickListener {
+
+        void onItemClick(Track item);
+    }
+
+    public TrackAdapter addAll(List<TrackItem> items) {
+        mItems.addAll(items);
+        notifyDataSetChanged();
+        return this;
     }
 
     public int getSelected() {
-        for (int i = 0; i < mItems.size(); i++) if (mItems.get(i).selected()) return i;
+        for (int i = 0; i < mItems.size(); i++) if (mItems.get(i).track().isSelected()) return i;
         return 0;
     }
 
@@ -43,9 +58,9 @@ public class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.ViewHolder> 
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         TrackItem item = mItems.get(position);
-        boolean selected = item.selected();
+        boolean selected = item.track().isSelected();
         holder.binding.getRoot().setSelected(selected);
-        holder.binding.text.setText(item.name());
+        holder.binding.text.setText(item.track().getName());
         holder.binding.text.setSelected(selected || holder.itemView.hasFocus());
         bindRole(holder.binding.role, item.role());
     }
@@ -74,11 +89,10 @@ public class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.ViewHolder> 
 
         @Override
         public void onClick(View view) {
-            int position = getBindingAdapterPosition();
-            if (position != RecyclerView.NO_POSITION) mItems.get(position).select().run();
+            listener.onItemClick(mItems.get(getLayoutPosition()).track().toggle());
         }
     }
 
-    public record TrackItem(String name, boolean selected, @StringRes int role, Runnable select) {
+    public record TrackItem(Track track, @StringRes int role) {
     }
 }

@@ -27,10 +27,6 @@ import java.util.Locale;
 public record DLNACast(CastVideo video, Callback callback) {
 
     public void cast(Device item) {
-        if (!video.supportsDlna()) {
-            App.post(() -> callback.error(ResUtil.getString(R.string.device_dlna_url_unsupported)));
-            return;
-        }
         DLNACastManager mgr = DLNACastManager.get();
         ControlPoint control = mgr.getControlPoint();
         RemoteService service = mgr.findAVTransport(item);

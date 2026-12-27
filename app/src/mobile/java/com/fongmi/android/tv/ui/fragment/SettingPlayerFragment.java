@@ -1,6 +1,5 @@
 package com.fongmi.android.tv.ui.fragment;
 
-import com.fongmi.android.tv.ui.dialog.GlassAlertBuilder;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -13,26 +12,22 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.FragmentSettingPlayerBinding;
 import com.fongmi.android.tv.impl.BufferListener;
 import com.fongmi.android.tv.impl.UaListener;
-import com.fongmi.android.tv.setting.DanmakuSetting;
+import com.fongmi.android.tv.player.mpv.MpvUtil;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.BufferDialog;
-import com.fongmi.android.tv.ui.dialog.DanmakuSettingDialog;
+import com.fongmi.android.tv.ui.dialog.MpvConfDialog;
 import com.fongmi.android.tv.ui.dialog.UaDialog;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
-public class SettingPlayerFragment extends BaseFragment implements UaListener, BufferListener, DanmakuSettingDialog.Listener {
-
-    @Override
-    public void onDanmakuSettingChanged() {
-        if (mBinding != null) mBinding.danmakuText.setText(DanmakuSetting.isEnabled() ? R.string.danmaku_toggle_on : R.string.danmaku_toggle_off);
-    }
+public class SettingPlayerFragment extends BaseFragment implements UaListener, BufferListener {
 
     private FragmentSettingPlayerBinding mBinding;
     private String[] background;
+    private String[] render;
     private String[] engine;
 
     public static SettingPlayerFragment newInstance() {
@@ -47,49 +42,78 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     @Override
     protected void initView() {
         setVisible();
-        updateEngine();
+        setPlaybackModeText();
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
-        mBinding.danmakuText.setText(DanmakuSetting.isEnabled() ? R.string.danmaku_toggle_on : R.string.danmaku_toggle_off);
+        mBinding.libassText.setText(Setting.getSwitch(PlayerSetting.isLibass()));
         mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
+        mBinding.mpvVulkanText.setText(Setting.getSwitch(PlayerSetting.isMpvVulkan()));
+        mBinding.mpvGpuNextText.setText(Setting.getSwitch(PlayerSetting.isMpvGpuNext()));
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
     }
 
     @Override
     protected void initEvent() {
         mBinding.engine.setOnClickListener(this::setEngine);
-        mBinding.output.setOnClickListener(this::onOutput);
+        mBinding.decode.setOnClickListener(this::onDecode);
         mBinding.adblock.setOnClickListener(this::setAdblock);
+        mBinding.libass.setOnClickListener(this::setLibass);
+        mBinding.mpvConf.setOnClickListener(this::onMpvConf);
+        mBinding.mpvGpuNext.setOnClickListener(this::setMpvGpuNext);
+        mBinding.mpvVulkan.setOnClickListener(this::setMpvVulkan);
+        mBinding.render.setOnClickListener(this::setRender);
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.buffer.setOnClickListener(this::onBuffer);
         mBinding.preload.setOnClickListener(this::onPreload);
-        mBinding.danmaku.setOnClickListener(this::onDanmaku);
         mBinding.ua.setOnClickListener(this::onUa);
-    }
-
-    private void setEngine(View view) {
-        int index = (PlayerSetting.getEngine() + 1) % PlayerSetting.getEngineCount();
-        PlayerSetting.putEngine(index);
-        updateEngine();
-        setVisible();
-    }
-
-    private void updateEngine() {
-        engine = ResUtil.getStringArray(R.array.select_engine);
-        mBinding.engine.setVisibility(PlayerSetting.getEngineCount() > 1 ? View.VISIBLE : View.GONE);
-        mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
     }
 
     private void setVisible() {
         boolean exo = PlayerSetting.isExo();
+        boolean vulkan = !exo && MpvUtil.isVulkanSupported();
+        mBinding.mpvConf.setVisibility(exo ? View.GONE : View.VISIBLE);
+        mBinding.mpvVulkan.setVisibility(vulkan ? View.VISIBLE : View.GONE);
+        mBinding.mpvGpuNext.setVisibility(exo ? View.GONE : View.VISIBLE);
+        mBinding.libass.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.buffer.setVisibility(exo ? View.VISIBLE : View.GONE);
+    }
+
+    private void setEngine(View view) {
+        int index = (PlayerSetting.getEngine() + 1) % engine.length;
+        if (index == PlayerSetting.ENGINE_MPV && !MpvUtil.checkInstalled()) return;
+        PlayerSetting.putEngine(index);
+        setPlaybackModeText();
+        setVisible();
+    }
+
+    private void onMpvConf(View view) {
+        MpvConfDialog.show(this);
+    }
+
+    private void setMpvGpuNext(View view) {
+        PlayerSetting.putMpvGpuNext(!PlayerSetting.isMpvGpuNext());
+        mBinding.mpvGpuNextText.setText(Setting.getSwitch(PlayerSetting.isMpvGpuNext()));
+    }
+
+    private void setMpvVulkan(View view) {
+        PlayerSetting.putMpvVulkan(!PlayerSetting.isMpvVulkan());
+        mBinding.mpvVulkanText.setText(Setting.getSwitch(PlayerSetting.isMpvVulkan()));
+    }
+
+    private void setRender(View view) {
+        int index = (PlayerSetting.getRender() + 1) % render.length;
+        PlayerSetting.putRender(index);
+        setPlaybackModeText();
+    }
+
+    private void setPlaybackModeText() {
+        engine = ResUtil.getStringArray(R.array.select_engine);
+        render = ResUtil.getStringArray(R.array.select_render);
+        mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
+        mBinding.renderText.setText(render[PlayerSetting.getRender()]);
     }
 
     private void onBuffer(View view) {
         BufferDialog.show(this);
-    }
-
-    private void onDanmaku(View view) {
-        DanmakuSettingDialog.create().setListener(this).show(this);
     }
 
     @Override
@@ -99,7 +123,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     }
 
     private void onBackground(View view) {
-        new GlassAlertBuilder(requireActivity()).setTitle(R.string.player_background).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(background, PlayerSetting.getBackground(), (dialog, which) -> {
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.player_background).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(background, PlayerSetting.getBackground(), (dialog, which) -> {
             mBinding.backgroundText.setText(background[which]);
             PlayerSetting.putBackground(which);
             dialog.dismiss();
@@ -111,11 +135,16 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
     }
 
+    private void setLibass(View view) {
+        PlayerSetting.putLibass(!PlayerSetting.isLibass());
+        mBinding.libassText.setText(Setting.getSwitch(PlayerSetting.isLibass()));
+    }
+
     private void onPreload(View view) {
         ((HomeActivity) requireActivity()).change(4);
     }
 
-    private void onOutput(View view) {
+    private void onDecode(View view) {
         ((HomeActivity) requireActivity()).change(5);
     }
 

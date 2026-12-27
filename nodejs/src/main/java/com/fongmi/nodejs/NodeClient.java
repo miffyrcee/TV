@@ -14,18 +14,20 @@ import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.runtime.NodeRuntimeApi;
 import com.github.catvod.runtime.NodeRuntimeApi.Callback;
 import com.github.catvod.runtime.NodeRuntimeApi.LoadedConfig;
-import com.github.catvod.utils.CallTimeout;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Path;
+import com.github.catvod.utils.RuntimeModule;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.net.Proxy;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -33,7 +35,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -43,7 +44,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
-import okhttp3.ConnectionPool;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -51,36 +51,29 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import okio.BufferedSink;
-import okio.BufferedSource;
 
 public final class NodeClient implements NodeRuntimeApi.Client {
 
     private static final String SUCCESS_RESPONSE = "{\"success\":true,\"code\":0}";
     private static final String FAILURE_RESPONSE = "{\"success\":false,\"code\":-1}";
-    private static final long START_TIMEOUT_SECONDS = 90;
+    private static final long START_TIMEOUT_SECONDS = 45;
     private static final long STOP_TIMEOUT_SECONDS = 5;
     private static final long BIND_TIMEOUT_SECONDS = 1;
-    private static final long FAST_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(45);
-    private static final long REQUEST_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(90);
-    private static final long PLAY_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(120);
+    private static final long FAST_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(15);
+    private static final long REQUEST_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(45);
+    private static final long PLAY_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(60);
     private static final long MAX_CONFIG_RESPONSE_BYTES = 4L * 1024 * 1024;
     private static final long MAX_JSON_RESPONSE_BYTES = 16L * 1024 * 1024;
     private static final long CIRCUIT_OPEN_MILLIS = TimeUnit.SECONDS.toMillis(15);
     private static final int CIRCUIT_FAILURE_THRESHOLD = 3;
     private static final Pattern LEGACY_LOOPBACK = Pattern.compile("http://(?:127\\.0\\.0\\.1|localhost):9978(?=[/?#|$\\s\"']|$)");
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
-    private static final OkHttpClient CLIENT = NodeHttp.loopbackBuilder().retryOnConnectionFailure(false).connectTimeout(REQUEST_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS).readTimeout(REQUEST_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS).writeTimeout(REQUEST_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS).build();
+    private static final OkHttpClient CLIENT = client(REQUEST_TIMEOUT_MILLIS);
     private static final OkHttpClient FAST_CLIENT = client(FAST_TIMEOUT_MILLIS);
     private static final OkHttpClient PLAY_CLIENT = client(PLAY_TIMEOUT_MILLIS);
-    private static final OkHttpClient HEALTH_CLIENT = client(TimeUnit.SECONDS.toMillis(5)).newBuilder()
-            .connectionPool(new ConnectionPool(0, 1, TimeUnit.SECONDS))
-            .callTimeout(5, TimeUnit.SECONDS)
-            .build();
+    private static final OkHttpClient HEALTH_CLIENT = client(TimeUnit.SECONDS.toMillis(5)).newBuilder().callTimeout(5, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build();
 
     private final Callback callback;
-    private volatile boolean lastUpdated;
-    private volatile String lastUpdateError = "";
     private final Context context;
     private final Object profileLock = new Object();
     private final Set<Call> calls = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -125,42 +118,37 @@ public final class NodeClient implements NodeRuntimeApi.Client {
 
     static String rewriteLoopback(String value, String address) {
         if (value == null || address == null || address.isEmpty()) return value;
-        value = LEGACY_LOOPBACK.matcher(value).replaceAll(Matcher.quoteReplacement(address));
-        // 猫源用内网 IP 拼图片/代理地址（如 http://192.168.3.232:49762/img?u=…）：设备切了网络/走流量时
-        // 这个内网 IP 访问不到，封面就全白了。同一端口就是本机 Node 服务，统一改写成 loopback。
-        int port = nodePort(address);
-        if (port <= 0) return value;
-        Pattern lan = Pattern.compile("http://(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|localhost):" + port + "(?=[/?#|$\\s\"']|$)");
-        return lan.matcher(value).replaceAll(Matcher.quoteReplacement(address));
-    }
-
-    private static int nodePort(String address) {
-        int colon = address.lastIndexOf(':');
-        if (colon < 0) return -1;
-        try {
-            return Integer.parseInt(address.substring(colon + 1).replaceAll("[^0-9].*$", ""));
-        } catch (NumberFormatException e) {
-            return -1;
-        }
+        return LEGACY_LOOPBACK.matcher(value).replaceAll(Matcher.quoteReplacement(address));
     }
 
     static String readResponse(ResponseBody body, long limit) throws IOException {
         long length = body.contentLength();
         if (length > limit) throw new NodeResponseException("Node response is too large");
-        try (BufferedSource source = body.source()) {
-            if (source.request(limit + 1)) throw new NodeResponseException("Node response is too large");
-            return source.readUtf8();
+        try (InputStream input = body.byteStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            copyResponse(input, output, limit);
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void copyResponse(InputStream input, ByteArrayOutputStream output, long limit) throws IOException {
+        byte[] buffer = new byte[16 * 1024];
+        long total = 0;
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            total += count;
+            if (total > limit) throw new NodeResponseException("Node response is too large");
+            output.write(buffer, 0, count);
         }
     }
 
     private static OkHttpClient client(long timeout) {
-        return CLIENT.newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).build();
+        return new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).build();
     }
 
     private static OkHttpClient clientFor(String route) {
         int query = route.indexOf('?');
         String path = query < 0 ? route : route.substring(0, query);
-        if (path.endsWith("/support") || path.endsWith("/action")) return FAST_CLIENT;
+        if (path.endsWith("/init") || path.endsWith("/support") || path.endsWith("/action")) return FAST_CLIENT;
         if (path.endsWith("/play") || path.endsWith("/proxy")) return PLAY_CLIENT;
         return CLIENT;
     }
@@ -187,21 +175,14 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     public synchronized String load(String source) throws Exception {
-        return load(source, false);
-    }
-
-    /** force=false：本地缓存优先、不联网；force=true：强制拉 md5 对比，有更新才下载。 */
-    public synchronized String load(String source, boolean force) throws Exception {
         checkLoadCanceled();
-        NodeEmbedded.require();
+        RuntimeModule.NODEJS.require();
         session++;
         cancelRequests();
         initializations.clear();
         loadCancellation = new AtomicBoolean();
         try {
-            NodeBundle prepared = NodeBundle.prepare(context, source, force);
-            lastUpdated = prepared.isPending();
-            lastUpdateError = NodeBundle.takeUpdateError();
+            NodeBundle prepared = NodeBundle.prepare(context, source);
             checkLoadCanceled();
             if (!canReuse(prepared)) start(prepared);
             String result = NodeConfigMapper.transform(get("/config"));
@@ -217,26 +198,12 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     public synchronized LoadedConfig loadConfig(String source) throws Exception {
-        return loadConfig(source, false);
-    }
-
-    public synchronized LoadedConfig loadConfig(String source, boolean force) throws Exception {
-        return new LoadedConfig(load(source, force), session);
-    }
-
-    @Override
-    public synchronized boolean lastLoadUpdated() {
-        return lastUpdated;
-    }
-
-    @Override
-    public synchronized String lastUpdateError() {
-        return lastUpdateError;
+        return new LoadedConfig(load(source), session);
     }
 
     public synchronized void check() throws Exception {
         checkLoadCanceled();
-        NodeEmbedded.require();
+        RuntimeModule.NODEJS.require();
         if (bundle != null) {
             checkHealth();
             return;
@@ -266,10 +233,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     private void checkHealth() throws IOException {
-        checkHealth(snapshot());
-    }
-
-    private void checkHealth(RequestState state) throws IOException {
+        RequestState state = snapshot();
         Request request = healthRequest(state);
         Call call = registerCall(state, HEALTH_CLIENT, request);
         try (Response response = call.execute()) {
@@ -461,7 +425,8 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     private void start(NodeBundle prepared) throws Exception {
-        NodeEmbedded.require();
+        RuntimeModule.NODEJS.require();
+        if (RuntimeModule.NODEJS.isRestartRequired()) throw new IOException("Node.js runtime changed; restart the app");
         checkLoadCanceled();
         cancelRequests();
         stopService();
@@ -520,7 +485,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             synchronized (current) {
                 connection = null;
             }
-            current.stop();
+            if (current.stop()) RuntimeModule.NODEJS.recordStopped(current);
             return;
         }
         try {
@@ -567,9 +532,12 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             String value = Json.safeString(opt, "address");
             if (value.startsWith("http://127.0.0.1:") || value.startsWith("http://localhost:")) {
                 String path = Json.safeString(opt, "runtimePath");
-                if (path.isEmpty()) {
-                    // 内嵌后 libnode.so 一定在 nativeLibraryDir，这里只做记录，不打断启动
-                    path = NodeEmbedded.libraryPath(context);
+                try {
+                    if (path.isEmpty()) throw new IOException("Node service did not report its runtime library");
+                    RuntimeModule.NODEJS.recordLoaded(new File(path), current);
+                } catch (IOException e) {
+                    opt.addProperty("message", message(e));
+                    return onError(opt);
                 }
                 address = value.replace("http://localhost:", "http://127.0.0.1:");
                 nodePid = opt.has("pid") && opt.get("pid").isJsonPrimitive() ? opt.get("pid").getAsInt() : 0;
@@ -586,7 +554,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     private String onError(JsonObject opt) {
         if (!tokenMatches(opt)) return SUCCESS_RESPONSE;
         String message = Json.safeString(opt, "message");
-        startError = TextUtils.isEmpty(message) ? null : new IOException(message);
+        startError = RuntimeModule.NODEJS.id.equals(Json.safeString(opt, "missingModule")) ? new RuntimeModule.MissingException(RuntimeModule.NODEJS) : TextUtils.isEmpty(message) ? null : new IOException(message);
         CountDownLatch latch = startLatch;
         if (latch != null) latch.countDown();
         return SUCCESS_RESPONSE;
@@ -620,11 +588,6 @@ public final class NodeClient implements NodeRuntimeApi.Client {
 
     public void setPlayInfo(String flag, String id) {
         if (callback != null) callback.onPlayInfo(flag, id);
-    }
-
-    synchronized void setPlayInfo(long session, String flag, String id) throws InterruptedIOException {
-        snapshot(session);
-        setPlayInfo(flag, id);
     }
 
     public File getProfileFile() {
@@ -663,175 +626,75 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     public String post(String api, JsonObject body) throws Exception {
-        return post(session(), api, body);
+        return request(api, state -> executePost(state, api, body));
     }
 
-    String post(long session, String api, JsonObject body) throws Exception {
-        return request(session, api, state -> executePost(state, api, body));
-    }
-
-    private <T> T request(long session, String endpoint, RequestOperation<T> operation) throws Exception {
-        RequestState state = snapshot(session);
-        NodeEmbedded.require();
+    private <T> T request(String endpoint, RequestOperation<T> operation) throws Exception {
+        RuntimeModule.NODEJS.require();
         checkCircuit();
+        RequestState state = snapshot();
         long start = System.currentTimeMillis();
-        if (TextUtils.isEmpty(state.address())) state = recover(state, endpoint, start);
         try {
             T result = operation.execute(state);
             recordSuccess(state.session(), endpoint, System.currentTimeMillis() - start);
             return result;
-        } catch (Exception error) {
-            // 连接被拒 / 进程已退出（"Failed to connect to /127.0.0.1:port"）这类：
-            // 现场重启一次 Node 再重试，别直接把「爬虫加载失败」甩给用户
-            if (shouldRecover(error)) {
-                try {
-                    RequestState restarted = recover(state, endpoint, start);
-                    T result = operation.execute(restarted);
-                    recordSuccess(restarted.session(), endpoint, System.currentTimeMillis() - start);
-                    return result;
-                } catch (Exception retryError) {
-                    onRequestError(state, endpoint, retryError, start);
-                    throw retryError;
-                }
+        } catch (Exception first) {
+            checkSession(state);
+            if (!isTransportFailure(first) || isInterrupted(first)) {
+                recordApplicationError(state.session(), endpoint, first, System.currentTimeMillis() - start);
+                throw first;
             }
-            onRequestError(state, endpoint, error, start);
-            throw error;
+            if (hasCause(first, SocketTimeoutException.class)) {
+                invalidate(state, first);
+                recordTransportFailure(state.session(), endpoint, first, System.currentTimeMillis() - start);
+                throw first;
+            }
+            return recoverRequest(endpoint, operation, state, start, first);
         }
     }
 
-    private static boolean shouldRecover(Exception error) {
-        if (!isTransportFailure(error) || isInterrupted(error)) return false;
-        if (hasCause(error, SocketTimeoutException.class)) return false;
-        String text = String.valueOf(error.getMessage());
-        return text.contains("Failed to connect") || text.contains("Connection refused")
-                || text.contains("closed") || text.contains("unexpected end")
-                || text.contains("Node runtime is not running") || text.contains("Node runtime was restarted");
-    }
-
-    private void onRequestError(RequestState state, String endpoint, Exception error, long start) throws InterruptedIOException {
-        checkSession(state);
-        long duration = System.currentTimeMillis() - start;
-        boolean runtimeFailed = isRuntimeFailure(state, error);
-        recordRequestError(state, endpoint, error, duration, runtimeFailed);
-    }
-
-    private synchronized void recordRequestError(RequestState state, String endpoint, Exception error, long duration, boolean runtimeFailed) throws InterruptedIOException {
-        checkSession(state);
-        if (generation != state.generation()) return;
-        if (runtimeFailed) invalidateRuntime(endpoint, error, duration);
-        else recordApplicationError(state.session(), endpoint, error, duration);
-    }
-
-    private boolean isRuntimeFailure(RequestState state, Exception error) {
-        if (!isTransportFailure(error) || isInterrupted(error)) return false;
-        // 读超时/调用超时只说明某个站点慢或 Node 事件循环正忙，进程还活着：不要重启整个运行时
-        if (hasCause(error, SocketTimeoutException.class) || "timeout".equalsIgnoreCase(String.valueOf(error.getMessage()))) return false;
+    private <T> T recoverRequest(String endpoint, RequestOperation<T> operation, RequestState state, long start, Exception first) throws Exception {
         try {
-            checkHealth(state);
-            return false;
-        } catch (IOException healthError) {
-            error.addSuppressed(healthError);
-            if (hasCause(healthError, SocketTimeoutException.class) || isInterrupted(healthError)) return false;
-            return true;
+            state = recover(state);
+            T result = operation.execute(state);
+            recordSuccess(state.session(), endpoint, System.currentTimeMillis() - start);
+            return result;
+        } catch (Exception second) {
+            checkSession(state);
+            second.addSuppressed(first);
+            if (isInterrupted(second) || !isTransportFailure(second)) recordApplicationError(state.session(), endpoint, second, System.currentTimeMillis() - start);
+            else recordTransportFailure(state.session(), endpoint, second, System.currentTimeMillis() - start);
+            throw second;
         }
     }
 
-    public void initialize(String api, JsonObject body) throws Exception {
-        initialize(session(), api, body);
-    }
-
-    void initialize(long session, String api, JsonObject body) throws Exception {
-        String route = NodeRoute.append(api, "/init");
-        request(session, route, state -> {
-            // 有的猫源（如「潇洒」）根本没注册 /init，回 404/405：当作「无需初始化」，
-            // 别把 404 当致命错误，否则 SpiderLoader 里 spider.init() 一抛就显示「爬虫加载失败」。
-            try {
-                executePost(state, route, body);
-            } catch (NodeHttpException e) {
-                if (e.code == 404 || e.code == 405 || e.code == 501) return null;
-                throw e;
-            }
-            rememberInitialization(state, api, body);
-            return null;
-        });
-    }
-
-    private synchronized void rememberInitialization(RequestState state, String api, JsonObject body) throws IOException {
-        checkCurrent(state);
+    public synchronized void initialize(String api, JsonObject body) throws Exception {
+        post(NodeRoute.append(api, "/init"), body);
         initializations.put(api, body.toString());
     }
 
     private String executePost(RequestState state, String api, JsonObject body) throws Exception {
-        return executePost(state, api, body, true);
-    }
-
-    private String executePost(RequestState state, String api, JsonObject body, boolean trackCancellation) throws Exception {
         String route = NodeRoute.path(api);
         String base = state.address();
         if (TextUtils.isEmpty(base)) throw new IOException("Node runtime is not running");
-        Request request = new Request.Builder().url(base + route).post(jsonBody(body)).build();
+        Request request = new Request.Builder().url(base + route).post(RequestBody.create(body.toString().getBytes(StandardCharsets.UTF_8), JSON)).build();
         Call call = registerCall(state, clientFor(route), request);
-        CompletableFuture<Void> completion = trackCancellation ? trackPost(call) : null;
         try (Response response = call.execute()) {
             return readResponse(response, state, MAX_JSON_RESPONSE_BYTES);
-        } catch (IOException error) {
-            if (completion == null || !completion.isCancelled()) throw error;
-            InterruptedException cancelled = new InterruptedException("Node request canceled");
-            cancelled.initCause(error);
-            throw cancelled;
         } finally {
-            if (completion != null) completion.complete(null);
             calls.remove(call);
         }
     }
 
-    private static CompletableFuture<Void> trackPost(Call call) {
-        CompletableFuture<Void> completion = new CompletableFuture<>();
-        completion.whenComplete((value, error) -> {
-            if (completion.isCancelled()) call.cancel();
-        });
-        CallTimeout.trackCurrent(completion);
-        return completion;
-    }
-
-    private static RequestBody jsonBody(JsonObject body) {
-        byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-        return new RequestBody() {
-            @Override
-            public MediaType contentType() {
-                return JSON;
-            }
-
-            @Override
-            public long contentLength() {
-                return bytes.length;
-            }
-
-            @Override
-            public boolean isOneShot() {
-                return true;
-            }
-
-            @Override
-            public void writeTo(BufferedSink sink) throws IOException {
-                sink.write(bytes);
-            }
-        };
-    }
-
     public String postOptional(String api, JsonObject body) throws Exception {
-        return postOptional(session(), api, body);
-    }
-
-    String postOptional(long session, String api, JsonObject body) throws Exception {
-        String result = postOrNull(session, api, body);
+        String result = postOrNull(api, body);
         return result == null ? "" : result;
     }
 
     @Nullable
-    String postOrNull(long session, String api, JsonObject body) throws Exception {
+    String postOrNull(String api, JsonObject body) throws Exception {
         try {
-            return post(session, api, body);
+            return post(api, body);
         } catch (NodeHttpException e) {
             if (e.code == 404) return null;
             throw e;
@@ -839,11 +702,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     public Object[] proxy(String api, Map<String, String> params) throws Exception {
-        return proxy(session(), api, params);
-    }
-
-    Object[] proxy(long session, String api, Map<String, String> params) throws Exception {
-        return request(session, String.valueOf(params.getOrDefault("path", "/proxy")), state -> executeProxy(state, api, params));
+        return request(String.valueOf(params.getOrDefault("path", "/proxy")), state -> executeProxy(state, api, params));
     }
 
     private Object[] executeProxy(RequestState state, String api, Map<String, String> params) throws Exception {
@@ -912,8 +771,8 @@ public final class NodeClient implements NodeRuntimeApi.Client {
         return result;
     }
 
-    private synchronized RequestState recover(RequestState observed, String endpoint, long start) throws Exception {
-        NodeEmbedded.require();
+    private synchronized RequestState recover(RequestState observed) throws Exception {
+        RuntimeModule.NODEJS.require();
         checkSession(observed);
         checkCircuit();
         if (generation != observed.generation() && !TextUtils.isEmpty(address)) return snapshot();
@@ -923,7 +782,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             start(current);
             replayInitializations();
         } catch (Exception e) {
-            invalidateRuntime(endpoint, e, System.currentTimeMillis() - start);
+            invalidate(snapshot(), e);
             throw e;
         }
         restartCount++;
@@ -933,39 +792,21 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     private void replayInitializations() throws Exception {
         for (Map.Entry<String, String> entry : initializations.entrySet()) {
             JsonObject body = JsonParser.parseString(entry.getValue()).getAsJsonObject();
-            try {
-                executePost(snapshot(), NodeRoute.append(entry.getKey(), "/init"), body, false);
-            } catch (NodeHttpException e) {
-                if (e.code != 404 && e.code != 405 && e.code != 501) throw e;
-            }
+            executePost(snapshot(), NodeRoute.append(entry.getKey(), "/init"), body);
         }
     }
 
-    private void invalidateRuntime(String endpoint, Exception error, long duration) {
-        boolean transportFailure = isTransportFailure(error) && !isInterrupted(error);
+    private synchronized void invalidate(RequestState observed, Exception error) {
+        if (session != observed.session() || generation != observed.generation()) return;
         cancelRequests();
         stopService();
         address = null;
         generation++;
-        if (transportFailure) recordTransportFailure(session, endpoint, error, duration);
-        else recordApplicationError(session, endpoint, error, duration);
+        lastError = message(error);
     }
 
     private synchronized RequestState snapshot() {
         return new RequestState(session, generation, address, loadCancellation);
-    }
-
-    synchronized long session() {
-        return session;
-    }
-
-    private synchronized RequestState snapshot(long expectedSession) throws InterruptedIOException {
-        // 旧 NodeSpider 拿着上一轮的 session 进来是常态（切站点 / 换配置后 BaseLoader 会复用缓存的 spider）：
-        // 以前这里抛 "Node config load was superseded"，用户看到的就是频繁「爬虫加载失败」。
-        // 现在直接对齐到当前 session（同一份 bundle 仍在跑就继续用），只有当前加载真的被取消才报错。
-        RequestState state = snapshot();
-        checkSession(state);
-        return state;
     }
 
     private synchronized void checkSession(RequestState state) throws InterruptedIOException {
@@ -992,10 +833,10 @@ public final class NodeClient implements NodeRuntimeApi.Client {
         }
     }
 
-    private synchronized void checkCircuit() {
+    private synchronized void checkCircuit() throws IOException {
         long now = System.currentTimeMillis();
-        // 熔断只用于节流统计，不再阻断请求：中断后由 recover() 现场重启 Node 恢复
-        if (circuitUntil != 0 && circuitUntil <= now) {
+        if (circuitUntil > now) throw new IOException("Node runtime circuit is open for " + (circuitUntil - now) + " ms");
+        if (circuitUntil != 0) {
             circuitUntil = 0;
             consecutiveFailures = 0;
         }
@@ -1137,6 +978,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             } catch (RemoteException e) {
                 stopped.countDown();
                 notifyLost("Node service died while binding");
+                RuntimeModule.NODEJS.recordStopped(this);
             } finally {
                 connected.countDown();
             }
@@ -1167,6 +1009,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
         public synchronized void binderDied() {
             stopped.countDown();
             notifyLost("Node service process died");
+            RuntimeModule.NODEJS.recordStopped(this);
         }
 
         private void notifyLost(String message) {

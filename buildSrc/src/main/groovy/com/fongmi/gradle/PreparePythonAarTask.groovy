@@ -109,7 +109,7 @@ abstract class PreparePythonAarTask extends DefaultTask {
         if (report.sha256 != MessageDigest.getInstance('SHA-256').digest(archive.bytes).encodeHex().toString()) throw new GradleException('Python native archive hash mismatch')
         ZipFile.builder().setFile(archive).get().withCloseable { source ->
             def names = entryNames(source)
-            def libraries = pythonLibraryPaths(abi)
+            def libraries = AbiApkPackaging.PYTHON_LIBRARIES.collect { "jni/${abi}/${it}".toString() }.toSet()
             if (names.findAll { it.startsWith('jni/') }.toSet() != libraries || !names.contains('bridge/chaquopy.so') || names.any { !it.startsWith("jni/${abi}/") && it != 'bridge/chaquopy.so' && !it.startsWith('dynload/') }) throw new GradleException('Invalid Python native layout')
             if (report.libraries.collect { it.path }.toSet() != names) throw new GradleException('Incomplete Python native metadata')
             def result = [:]
@@ -126,7 +126,6 @@ abstract class PreparePythonAarTask extends DefaultTask {
     private static void verifyNativeLibrary(byte[] bytes, String abi, String path) {
         MpvNativeLibraries.needed(bytes, abi)
         boolean wide = abi == 'arm64-v8a'
-        int pageSize = wide ? 16384 : 4096
         def data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         long headers = wide ? data.getLong(32) : Integer.toUnsignedLong(data.getInt(28))
         int stride = Short.toUnsignedInt(data.getShort(wide ? 54 : 42))
@@ -138,8 +137,8 @@ abstract class PreparePythonAarTask extends DefaultTask {
             long address = wide ? data.getLong(position + 16) : Integer.toUnsignedLong(data.getInt(position + 8))
             long size = wide ? data.getLong(position + 40) : Integer.toUnsignedLong(data.getInt(position + 20))
             long alignment = wide ? data.getLong(position + 48) : Integer.toUnsignedLong(data.getInt(position + 28))
-            if (type == 1 && (alignment < pageSize || (address - offset) % pageSize != 0)) throw new GradleException("${path}: LOAD must support ${pageSize} byte pages")
-            if (type == 0x6474e552 && (address + size) % pageSize != 0) throw new GradleException("${path}: RELRO must support ${pageSize} byte pages")
+            if (type == 1 && (alignment < 16384 || (address - offset) % 16384 != 0)) throw new GradleException("${path}: LOAD must support 16 KB pages")
+            if (type == 0x6474e552 && (address + size) % 16384 != 0) throw new GradleException("${path}: RELRO must support 16 KB pages")
         }
     }
 
@@ -206,9 +205,8 @@ abstract class PreparePythonAarTask extends DefaultTask {
                     '--set-soname', 'libpython3.10.so', python.absolutePath
         }
         if (python.length() <= 0 || python.length() > 128L * 1024 * 1024) throw new GradleException('Invalid Python native library')
-        def patched = python.bytes
-        PreparePythonAarTask.verifyNativeLibrary(patched, abi, entry.name)
-        PreparePythonAarTask.writeEntry(target, entry.name, patched)
+        PreparePythonAarTask.verifyNativeLibrary(python.bytes, abi, entry.name)
+        PreparePythonAarTask.writeEntry(target, entry.name, python.bytes)
     }
 
     static void verifyPrepared(ZipFile source, File cxxAar, String abi) {
@@ -217,46 +215,38 @@ abstract class PreparePythonAarTask extends DefaultTask {
         ZipFile.builder().setSeekableByteChannel(new SeekableInMemoryByteChannel(requirements.bytes)).get().withCloseable { input ->
             if (!Arrays.equals(PreparePythonAarTask.readEntry(input, CXX), PreparePythonAarTask.readCxx(cxxAar, abi))) throw new GradleException('Python C++ runtime does not match the App')
         }
-        verifyPreparedNative(source, abi)
+        if (abi == 'arm64-v8a') verifyPreparedNative(source, abi)
     }
 
     private static void verifyPreparedNative(ZipFile source, String abi) {
-        entryNames(source).findAll { isNativeLibrary(it) }.each { path -> verifyNativeLibrary(readEntry(source, path), abi, path) }
+        entryNames(source).findAll { it.endsWith('.so') }.each { path -> verifyNativeLibrary(readEntry(source, path), abi, path) }
         for (def name : ['requirements-common.imy', "requirements-${abi}.imy", "stdlib-${abi}.imy"]) {
             def archive = readEntry(source, ASSETS + name)
             ZipFile.builder().setSeekableByteChannel(new SeekableInMemoryByteChannel(archive)).get().withCloseable { input ->
-                entryNames(input).findAll { isNativeLibrary(it) }.each { path -> verifyNativeLibrary(readEntry(input, path), abi, name + "!/" + path) }
+                entryNames(input).findAll { it.endsWith('.so') }.each { path -> verifyNativeLibrary(readEntry(input, path), abi, name + "!/" + path) }
             }
         }
-    }
-
-    private static boolean isNativeLibrary(String path) {
-        return path ==~ /.*\.so(?:\.\d+)*/
     }
 
     private static boolean retained(String path, String abi) {
         if (path == 'classes.jar' || path == 'proguard.txt' || path.startsWith('libs/')) return false
         if (path.startsWith('assets/')) return path.startsWith(ASSETS)
-        if (path.startsWith('jni/')) return pythonLibraryPaths(abi).contains(path)
+        if (path.startsWith('jni/')) return path in AbiApkPackaging.PYTHON_LIBRARIES.collect { "jni/${abi}/${it}".toString() }
         return true
-    }
-
-    private static Set<String> pythonLibraryPaths(String abi) {
-        return AbiApkPackaging.PYTHON_LIBRARIES.collect { "jni/${abi}/${it}".toString() }.toSet()
     }
 
     private static Map readBuild(ZipFile source, String abi, boolean prepared) {
         if (!AbiApkPackaging.ABI_FLAVORS.containsValue(abi)) throw new GradleException('Invalid Python ABI')
         def names = entryNames(source)
         if (prepared && names.any { !retained(it, abi) }) throw new GradleException('Unexpected prepared Python payload')
-        for (def path : pythonLibraryPaths(abi)) {
+        def libraries = AbiApkPackaging.PYTHON_LIBRARIES.collect { "jni/${abi}/${it}".toString() }.toSet()
+        for (def path : libraries) {
             def entry = source.getEntry(path)
             if (!entry || entry.directory || entry.size <= 0 || entry.size > 128L * 1024 * 1024) throw new GradleException("Invalid Python native library ${path}")
         }
         def required = ['requirements-common.imy', "requirements-${abi}.imy".toString(), 'stdlib-common.imy', "stdlib-${abi}.imy".toString(), 'bootstrap.imy', 'cacert.pem']
         if (names.any { path -> ((path.startsWith(ASSETS + 'requirements-') || path.startsWith(ASSETS + 'stdlib-')) && !(path.substring(ASSETS.length()) in required)) || (path.startsWith(ASSETS + 'bootstrap-native/') && !path.startsWith(ASSETS + "bootstrap-native/${abi}/")) }) throw new GradleException("Unexpected Python assets for ${abi}")
         if (!names.containsAll(required.collect { ASSETS + it }) || !names.any { it.startsWith(ASSETS + "bootstrap-native/${abi}/") }) throw new GradleException("Incomplete Python assets for ${abi}")
-        if (prepared && !names.contains(ASSETS + 'app.imy')) throw new GradleException("Missing Python app.imy for ${abi}")
         def build = new JsonSlurper().parse(readEntry(source, ASSETS + 'build.json'), 'UTF-8')
         if (build.python_version != '3.10' || !(build.assets instanceof Map)) throw new GradleException('Invalid Python build metadata')
         def assets = names.findAll { it.startsWith(ASSETS) && it != ASSETS + 'build.json' }.collect { it.substring(ASSETS.length()) }.toSet()

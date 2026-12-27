@@ -2,7 +2,7 @@ package com.fongmi.android.tv.service;
 
 import android.app.PendingIntent;
 import android.content.Intent;
-import android.media.session.MediaController;
+import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -13,10 +13,8 @@ import androidx.media3.common.C;
 import androidx.media3.common.ForwardingSimpleBasePlayer;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
-import com.fongmi.android.tv.player.PlaybackCompletion;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
-import com.fongmi.android.tv.player.SeekPosition;
 import androidx.media3.session.CommandButton;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.LibraryResult;
@@ -28,10 +26,12 @@ import androidx.media3.session.SessionCommands;
 import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionResult;
 import androidx.media3.session.SessionToken;
+import androidx.media3.ui.danmaku.DanmakuConfig;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Sub;
@@ -43,11 +43,9 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.extractor.Source;
 import com.fongmi.android.tv.player.media.ArtworkBitmapLoader;
-import com.fongmi.android.tv.player.media.ConcatenatingUrl;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
-import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.utils.Task;
 import com.google.common.collect.ImmutableList;
@@ -103,6 +101,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         cancelNavigation();
         if (binding != null) binding.onReplaced().run();
         binding = new ActivityBinding(owner, onReplaced);
+        player.resetDecoderModesForNewSession();
     }
 
     public boolean ownsBinding(NavigationCallback owner) {
@@ -215,12 +214,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         else player.pause();
     }
 
-    public void playFromSearch(String query) {
-        if (!query.isEmpty()) new MediaController(this, session.getPlatformToken()).getTransportControls().playFromSearch(query, null);
-        else if (player.getCurrentMediaItem() != null) dispatchPlayPause(true);
-        else Notify.show(R.string.error_play_url);
-    }
-
     public boolean canRemoteNavigate() {
         MediaItem item = player.getCurrentMediaItem();
         return canDispatchNavigation() || item != null && BrowseTree.canNavigate(item.mediaId);
@@ -231,7 +224,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     public boolean canRemoteSeek() {
-        return hasRemotePlayback() && player.canSeek() && player.getSeekDuration() > 0;
+        return hasRemotePlayback() && player.canSeek() && player.getDuration() > 0;
     }
 
     public boolean canRemoteSetSpeed() {
@@ -241,6 +234,12 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     public boolean dispatchRemoteSubtitle(Sub sub) {
         if (!hasRemotePlayback() || player.isLive()) return false;
         player.setSub(sub);
+        return true;
+    }
+
+    public boolean dispatchRemoteDanmaku(Danmaku danmaku) {
+        if (!hasRemotePlayback() || player.isLive()) return false;
+        player.setDanmaku(danmaku);
         return true;
     }
 
@@ -267,7 +266,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
             }
             case "seek" -> {
                 if (position < 0 || !canRemoteSeek()) return false;
-                player.seekTo(SeekPosition.offsetMs(0, player.getSeekDuration(), position));
+                player.seekTo(Math.min(position, player.getDuration()));
             }
             case "speed" -> {
                 if (!canRemoteSetSpeed()) return false;
@@ -296,17 +295,10 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     @Override
-    public void onRebind(Intent intent) {
-        if (isBrowserBind(intent)) clients.bind();
-        super.onRebind(intent);
-    }
-
-    @Override
     public boolean onUnbind(Intent intent) {
         if (isBrowserBind(intent)) releaseBrowser();
         if (isLocalBind(intent)) tryShutdown();
-        boolean rebind = super.onUnbind(intent);
-        return isBrowserBind(intent) || rebind;
+        return super.onUnbind(intent);
     }
 
     @Override
@@ -316,7 +308,8 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
     @Override
     public void onDisconnected(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controller) {
-        if (session == this.session && !isAppController(controller) && !hasMediaClient()) releaseMediaState();
+        if (isAppController(controller)) return;
+        releaseController(controller);
     }
 
     @Override
@@ -344,25 +337,16 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     private void stopPlayback() {
-        stopPlayback(player::stop);
-    }
-
-    public boolean stopPlaybackForEpisodeTransition(NavigationCallback owner) {
-        if (!ownsBinding(owner)) return false;
-        stopPlayback(player::stopForEpisodeTransition);
-        return true;
-    }
-
-    private void stopPlayback(Runnable stopPlayer) {
         liveMetadata.cancel();
         cancelNavigation();
-        stopPlayer.run();
+        player.stop();
         Source.get().stop();
     }
 
     private void stopAndClear() {
         stopPlayback();
         browsePlayback = null;
+        player.clearPreload();
         player.clearMediaItems();
     }
 
@@ -385,6 +369,13 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     private void releaseBrowser() {
         clients.unbind();
         if (!hasMediaClient()) releaseMediaState();
+        else tryShutdown();
+    }
+
+    private void releaseController(@NonNull MediaSession.ControllerInfo controller) {
+        clients.disconnect(controller);
+        if (!hasMediaClient()) releaseMediaState();
+        else tryShutdown();
     }
 
     private void releaseMediaState() {
@@ -469,6 +460,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     @NonNull
     @Override
     public MediaSession.ConnectionResult onConnect(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controller) {
+        clients.connect(controller, getPackageName());
         SessionCommands commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(COMMAND_REPEAT).add(COMMAND_KEEP).add(COMMAND_SPEED).build();
         return new MediaLibrarySession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build();
     }
@@ -496,7 +488,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     public boolean hasMediaClient() {
-        return clients.hasAny(session, getPackageName());
+        return clients.hasAny();
     }
 
     public void setSessionActivity(PendingIntent pendingIntent) {
@@ -645,7 +637,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
         private void replacePlayer(Player player) {
             getPlayer().removeListener(listener);
-            browseCompletion.reset();
             setPlayer(player);
             player.addListener(listener);
         }
@@ -677,7 +668,8 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         protected ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int command) {
             if (command == COMMAND_SEEK_TO_PREVIOUS || command == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) dispatchPrev();
             else if (command == COMMAND_SEEK_TO_NEXT || command == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) dispatchNext();
-            else return player.getTimeshift().seekTo(positionMs, () -> super.handleSeek(mediaItemIndex, positionMs, command));
+            else if (player.getTimeshift().isActive()) return player.getTimeshift().seekTo(positionMs);
+            else return super.handleSeek(mediaItemIndex, positionMs, command);
             return Futures.immediateVoidFuture();
         }
 
@@ -717,8 +709,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
             session.sendError(new SessionError(SessionError.ERROR_UNKNOWN, result.getMsg()));
         } else if (Source.isPush(result.getUrl().v())) {
             redirectPush(result.getUrl().v());
-        } else if (!ConcatenatingUrl.isValid(result.getRealUrl())) {
-            session.sendError(new SessionError(SessionError.ERROR_UNKNOWN, ResUtil.getString(R.string.error_play_url)));
         } else {
             if (!player.browse(result, item.mediaId, item.mediaMetadata, startPositionMs)) return false;
             if (binding != null) binding.onReplaced().run();
@@ -740,14 +730,19 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     @Override
-    public void onPrepare() {
-        if (binding != null && getBrowsePlayback() == null) browsePlayback = null;
-        playerCallbacks.forEach(PlayerCallback::onPrepare);
+    public void onPreloadError(Object tag) {
+        playerCallbacks.forEach(callback -> callback.onPreloadError(tag));
     }
 
     @Override
-    public void onSpeedChanged(float speed) {
-        if (isNavigationOwner()) navigation.owner().onSpeedChanged(speed);
+    public void onPreloadTransition(Object tag, long oldPositionMs, long oldDurationMs) {
+        playerCallbacks.forEach(callback -> callback.onPreloadTransition(tag, oldPositionMs, oldDurationMs));
+    }
+
+    @Override
+    public void onPrepare() {
+        if (binding != null && getBrowsePlayback() == null) browsePlayback = null;
+        playerCallbacks.forEach(PlayerCallback::onPrepare);
     }
 
     @Override
@@ -767,7 +762,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
     @Override
     public void onError(String msg) {
-        if (session != null && getBrowsePlayback() != null && player.getPlayer().getPlayerError() == null) session.sendError(new SessionError(SessionError.ERROR_UNKNOWN, msg));
         playerCallbacks.forEach(callback -> callback.onError(msg));
     }
 
@@ -784,11 +778,30 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         playerCallbacks.forEach(callback -> callback.onPlayerRebuild(newPlayer));
     }
 
-    private final PlaybackCompletion browseCompletion = new PlaybackCompletion();
+    @Override
+    public void onDanmakuSourceChanged(@Nullable Uri uri) {
+        playerCallbacks.forEach(callback -> callback.onDanmakuSourceChanged(uri));
+    }
+
+    @Override
+    public void onDanmakuConfigChanged(DanmakuConfig config) {
+        playerCallbacks.forEach(callback -> callback.onDanmakuConfigChanged(config));
+    }
+
+    @Override
+    public void onDanmakuEnabledChanged(boolean enabled) {
+        playerCallbacks.forEach(callback -> callback.onDanmakuEnabledChanged(enabled));
+    }
+
+    @Override
+    public void onDanmakuSent(String text) {
+        playerCallbacks.forEach(callback -> callback.onDanmakuSent(text));
+    }
+
     private final Player.Listener listener = new Player.Listener() {
         @Override
-        public void onEvents(@NonNull Player source, @NonNull Player.Events events) {
-            if (source == player.getPlayer() && browseCompletion.update(source, events) && !canDispatchNavigation() && getBrowsePlayback() != null) navigateItem(1);
+        public void onPlaybackStateChanged(int state) {
+            if (state == Player.STATE_ENDED && !canDispatchNavigation() && getBrowsePlayback() != null) navigateItem(1);
         }
 
         @Override
@@ -909,15 +922,24 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
         default void onPlayerRebuild(Player player) {
         }
+
+        default void onDanmakuSourceChanged(@Nullable Uri uri) {
+        }
+
+        default void onDanmakuConfigChanged(DanmakuConfig config) {
+        }
+
+        default void onDanmakuEnabledChanged(boolean enabled) {
+        }
+
+        default void onDanmakuSent(String text) {
+        }
     }
 
     public interface NavigationCallback {
 
         default boolean canSetSpeed() {
             return true;
-        }
-
-        default void onSpeedChanged(float speed) {
         }
 
         @Nullable

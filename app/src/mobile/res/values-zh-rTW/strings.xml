@@ -30,13 +30,14 @@
     <!-- Device -->
     <string name="device_select">選擇裝置</string>
     <string name="device_offline">裝置已離線</string>
-    <string name="device_dlna_url_unsupported">DLNA 投屏需要接收裝置可存取的 HTTP 或 HTTPS 網址。</string>
     <string name="device_scan">請掃描影視 QRCode 進行綁定</string>
 
     <!-- Control -->
     <string name="seek_seconds">%+d 秒</string>
     <string name="control_speed">倍速</string>
     <string name="pinch_zoom">縮放 %1$d%%</string>
+    <string name="pinch_width">寬度 %1$d%%</string>
+    <string name="pinch_height">高度 %1$d%%</string>
     <string name="pinch_size">寬 %1$d%% · 高 %2$d%%</string>
     <string name="control_track">軌道</string>
     <string name="control_other">其它</string>
@@ -77,5 +78,6 @@
     <string name="dialog_action_sync_upload">同步模式：上傳</string>
     <string name="dialog_action_sync_download">同步模式：下載</string>
 
+    <string name="subtitle_search_api_title">Assrt</string>
 
 </resources>

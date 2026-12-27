@@ -7,7 +7,7 @@ import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Live;
 import com.fongmi.android.tv.bean.Site;
-import com.fongmi.android.tv.utils.UrlUtil;
+import com.github.catvod.Proxy;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderNull;
 import com.github.catvod.utils.Crypto;
@@ -16,28 +16,22 @@ import com.github.catvod.utils.Task;
 
 import org.json.JSONObject;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.stream.Stream;
 
 import dalvik.system.DexClassLoader;
 
 public class BaseLoader {
 
-    private final List<SpiderLoader> retiredLoaders;
-    private volatile JarLoader jarLoader;
-    private volatile NodeLoader nodeLoader;
+    private final JarLoader jarLoader;
+    private final NodeLoader nodeLoader;
     private volatile PyLoader pyLoader;
     private volatile JsLoader jsLoader;
 
     private BaseLoader() {
         jarLoader = new JarLoader();
         nodeLoader = new NodeLoader();
-        retiredLoaders = new ArrayList<>();
     }
 
     public static BaseLoader get() {
@@ -67,50 +61,44 @@ public class BaseLoader {
     }
 
     private synchronized PyLoader getPyLoader() {
+        RuntimeModule.PYTHON.require();
         if (pyLoader == null) pyLoader = new PyLoader();
         return pyLoader;
     }
 
     public void clear() {
-        clear(false);
-    }
-
-    public void destroy() {
-        clear(true);
-    }
-
-    private void clear(boolean exiting) {
-        List<SpiderLoader> previous;
-        List<SpiderLoader> retired;
+        nodeLoader.clear();
+        PyLoader previousPy;
+        JsLoader previousJs;
         synchronized (this) {
-            previous = Stream.of(nodeLoader, jarLoader, pyLoader, jsLoader).filter(Objects::nonNull).toList();
-            retiredLoaders.addAll(previous);
-            retired = exiting ? new ArrayList<>(retiredLoaders) : List.of();
-            if (exiting) retiredLoaders.clear();
-            jarLoader = new JarLoader();
-            nodeLoader = new NodeLoader();
-            if (exiting) {
-                pyLoader = null;
-                jsLoader = null;
-            } else {
-                if (pyLoader != null) pyLoader = new PyLoader(pyLoader);
-                if (jsLoader != null) jsLoader = new JsLoader(jsLoader);
-            }
+            previousPy = pyLoader;
+            previousJs = jsLoader;
+            if (previousPy != null) pyLoader = new PyLoader(previousPy);
+            if (previousJs != null) jsLoader = new JsLoader(previousJs);
         }
-        Task.execute(() -> clearLoaders(previous, retired));
+        Task.execute(() -> destroy(previousPy, previousJs));
     }
 
-    private void clearLoaders(List<SpiderLoader> previous, List<SpiderLoader> retired) {
-        Throwable failure = null;
-        for (SpiderLoader loader : previous) failure = clearLoader(loader, failure);
-        for (SpiderLoader loader : retired) failure = destroyLoader(loader, failure);
+    private void destroy(PyLoader py, JsLoader js) {
+        Throwable failure = clearJar();
+        failure = clearPython(py, failure);
+        failure = clearJavaScript(js, failure);
         if (failure instanceof RuntimeException error) throw error;
         if (failure instanceof Error error) throw error;
     }
 
-    private Throwable clearLoader(SpiderLoader loader, Throwable failure) {
+    private Throwable clearJar() {
         try {
-            loader.clear();
+            jarLoader.clear();
+            return null;
+        } catch (RuntimeException | Error error) {
+            return error;
+        }
+    }
+
+    private Throwable clearPython(PyLoader loader, Throwable failure) {
+        try {
+            if (loader != null) loader.clear();
         } catch (RuntimeException | Error error) {
             if (failure == null) failure = error;
             else if (failure != error) failure.addSuppressed(error);
@@ -118,9 +106,9 @@ public class BaseLoader {
         return failure;
     }
 
-    private Throwable destroyLoader(SpiderLoader loader, Throwable failure) {
+    private Throwable clearJavaScript(JsLoader loader, Throwable failure) {
         try {
-            loader.destroy();
+            if (loader != null) loader.clear();
         } catch (RuntimeException | Error error) {
             if (failure == null) failure = error;
             else if (failure != error) failure.addSuppressed(error);
@@ -130,8 +118,7 @@ public class BaseLoader {
 
     public Spider getSpider(String key, String api, String ext, String jar) {
         if (isNode(api)) {
-            // Node.js 运行时已内置（:nodejs 模块），这里只确认 libnode 在包里（缺了会直接抛清晰错误）
-            com.fongmi.nodejs.NodeEmbedded.require();
+            RuntimeModule.NODEJS.require();
             return nodeLoader.getSpider(key, api, ext);
         } else if (isPy(api)) {
             return getPyLoader().getSpider(key, api, ext);
@@ -172,12 +159,13 @@ public class BaseLoader {
         if (uri == null) return;
         String key = uri.getQueryParameter("siteKey");
         if (key != null) requireSite(key);
+        else if ("py".equals(uri.getQueryParameter("do"))) RuntimeModule.PYTHON.require();
         else if ("js".equals(uri.getQueryParameter("do"))) RuntimeModule.QUICKJS.require();
     }
 
     private Uri getProxyUri(String url) {
-        String prefix = UrlUtil.getProxyPrefix();
-        url = UrlUtil.resolveProxy(url);
+        String prefix = Proxy.getUrl(true) + "?";
+        if (url.startsWith("proxy://")) url = prefix + url.substring(8);
         return url.startsWith(prefix) ? Uri.parse(url) : null;
     }
 
@@ -192,17 +180,16 @@ public class BaseLoader {
     }
 
     private void requireRuntime(String api) {
-        // Python / Node.js 运行时都已内置在软件里，py / node 源无需再检查模块是否安装
-        if (isNode(api)) com.fongmi.nodejs.NodeEmbedded.require();
+        if (isNode(api)) RuntimeModule.NODEJS.require();
+        else if (isPy(api)) RuntimeModule.PYTHON.require();
         else if (isJs(api)) RuntimeModule.QUICKJS.require();
     }
 
     public void parseJar(String jar, boolean recent) {
         if (TextUtils.isEmpty(jar)) return;
         String key = Crypto.md5(jar);
-        JarLoader loader = jarLoader;
-        loader.parseJar(key, jar);
-        if (recent) loader.setRecent(key);
+        jarLoader.parseJar(key, jar);
+        if (recent) jarLoader.setRecent(key);
     }
 
     public DexClassLoader dex(String jar) {

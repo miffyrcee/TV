@@ -1,12 +1,7 @@
 package com.fongmi.android.tv.playback.vod;
 
-import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
-import com.fongmi.android.tv.player.PlaybackRegionObserver;
-import com.fongmi.android.tv.player.PlaybackRegionObserver.Region;
-import androidx.media3.common.Player;
-import androidx.media3.common.util.Clock;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.SiteApi;
@@ -20,18 +15,11 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.SkipSegment;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.playback.PlaybackResult;
-import com.fongmi.android.tv.player.extractor.SabrSource;
 import com.fongmi.android.tv.player.extractor.Source;
-import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
-import com.fongmi.android.tv.utils.SourceUrl;
-import com.github.catvod.utils.RuntimeModule;
-import com.github.catvod.utils.Trans;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.stream.Collectors;
 
 public class VodPlaybackController {
 
@@ -44,13 +32,9 @@ public class VodPlaybackController {
     private final VodHistoryPolicy historyPolicy;
     private final VodFallbackPolicy fallbackPolicy;
     private final VodPreloader preloader;
-    private final VerificationRetryPolicy verificationRetry = new VerificationRetryPolicy();
-    /** 2.1.1：播放报错后同一集只「重取一次播放地址」再换源（避免源抽风就立刻切走）。 */
-    private final VerificationRetryPolicy playbackRetry = new VerificationRetryPolicy();
     private History lastHistory;
     private SkipSegment activeSkip;
     private boolean manualEndingTriggered;
-    private PlaybackRegionObserver<SkipSegment> nativeSkipObserver;
 
     public VodPlaybackController(VodPlaybackHost host, VodDataSource dataSource, VodPlaybackState state) {
         this.host = host;
@@ -62,8 +46,6 @@ public class VodPlaybackController {
     }
 
     public void reset() {
-        verificationRetry.reset();
-        playbackRetry.reset();
         dataSource.cancelContent();
         preloader.clear();
         state.reset();
@@ -73,12 +55,6 @@ public class VodPlaybackController {
     private void clearSkipState() {
         activeSkip = null;
         manualEndingTriggered = false;
-        releaseNativeSkip();
-    }
-
-    public void releaseNativeSkip() {
-        if (nativeSkipObserver != null) nativeSkipObserver.close();
-        nativeSkipObserver = null;
     }
 
     public void checkId() {
@@ -153,10 +129,6 @@ public class VodPlaybackController {
         applyPlaybackResult(playback.result(), playback.request());
     }
 
-    public boolean isCurrentResult(Result result) {
-        return !host.isHostFinishing() && state.getPendingRequest() == null && state.getQuality() == result;
-    }
-
     private boolean redirectPush(Result result) {
         if (result.hasMsg() || !Source.isPush(result.getUrl().v())) return false;
         redirectPush(result.getUrl().v());
@@ -177,78 +149,20 @@ public class VodPlaybackController {
     private void applyPlaybackResult(Result result, VodPlayRequest request) {
         Episode episode = findEpisode(request);
         if (episode == null) return;
-        state.applyQuality(request, result);
+        result.getUrl().set(request.getQualityPosition());
         if (redirectPush(result)) return;
-        if (!result.getResolvedEpisodes().isEmpty()) {
-            resolveEpisodes(result, request);
-            return;
-        }
         applyPlaybackState(result, request);
         renderPlaybackResult(result, episode);
         startPlayback(result, request.getStartPositionMs() == C.TIME_UNSET ? startPositionMs() : request.getStartPositionMs(), episode);
         preloader.update(result);
     }
 
-    private void resolveEpisodes(Result result, VodPlayRequest request) {
-        updateResolvedVod(result);
-        Flag flag = state.findFlag(host.getVodKey(), request);
-        Episode selected = updateResolvedEpisodes(flag, request.getId(), result.getResolvedEpisodes());
-        selectResolvedEpisode(flag, selected);
-        requestResolvedPlayback(flag, selected, result, request);
-    }
-
-    private void updateResolvedVod(Result result) {
-        if (result.getList().isEmpty()) return;
-        updateVod(result.getVod());
-        result.setList(List.of());
-    }
-
-    private Episode updateResolvedEpisodes(Flag flag, String id, List<Episode> items) {
-        List<Episode> episodes = new ArrayList<>(items);
-        Episode selected = episodes.stream().filter(Episode::isSelected).findFirst().orElseThrow();
-        if (state.getHistory().isRevSort()) Collections.reverse(episodes);
-        replaceResolvedEpisodes(flag, SourceUrl.original(id), episodes);
-        return selected;
-    }
-
-    private void requestResolvedPlayback(Flag flag, Episode episode, Result result, VodPlayRequest request) {
-        VodPlayRequest next = request.withEpisode(episode);
-        state.setPendingRequest(next);
-        host.renderEpisodes(flag.getEpisodes());
-        host.renderEpisodeSelection(episode);
-        dataSource.resolveContent(next, result);
-        host.onPlaybackRequested();
-    }
-
-    private void selectResolvedEpisode(Flag flag, Episode episode) {
-        flag.toggle(true, episode);
-        preloader.clear();
-        History history = state.getHistory();
-        long position = history.getPosition();
-        long duration = history.getDuration();
-        historyPolicy.updateEpisode(history, flag, episode);
-        history.setPosition(position);
-        history.setDuration(duration);
-    }
-
-    private void replaceResolvedEpisodes(Flag flag, String id, List<Episode> episodes) {
-        List<Episode> current = flag.getEpisodes();
-        int position = -1;
-        for (int i = current.size() - 1; i >= 0; i--) {
-            if (!SourceUrl.original(current.get(i).getUrl()).equals(id)) continue;
-            position = i;
-            current.remove(i);
-        }
-        if (position < 0) throw new IllegalStateException("Source episode is no longer selected");
-        current.addAll(position, episodes);
-    }
-
     private void renderPlaybackResult(Result result, Episode episode) {
-        History history = state.getHistory();
         host.renderUseParse(state.isUseParse());
-        host.renderQuality(result, hasQualityRow(result));
+        host.renderQuality(result, result.getUrl().isMulti());
         if (result.hasDesc()) host.renderDescription(result.getDesc());
-        host.renderArtwork(VodPlaybackMedia.artwork(history, result));
+        if (result.hasArtwork()) host.renderArtwork(result.getArtwork());
+        host.loadDanmaku(result, state.getHistory(), episode);
     }
 
     private void applyPlaybackState(Result result, VodPlayRequest request) {
@@ -256,6 +170,7 @@ public class VodPlaybackController {
         state.setQuality(result);
         state.setPlayingRequest(request);
         state.setUseParse(result.isUseParse());
+        state.setQualityPosition(request.getQualityPosition());
         if (request.getStartPositionMs() != C.TIME_UNSET) state.getHistory().setPosition(request.getStartPositionMs());
         else if (result.hasPosition()) state.getHistory().setPosition(result.getPosition());
         if (!result.getList().isEmpty()) updateVod(result.getVod());
@@ -263,6 +178,7 @@ public class VodPlaybackController {
 
     private void startPlayback(Result result, long startPositionMs, Episode episode) {
         MediaMetadata metadata = publishPlaybackMetadata(episode);
+        host.setPlaybackEnding(state.getHistory() == null ? 0 : state.getHistory().getEnding());
         host.startPlayback(result, state.isUseParse(), startPositionMs, metadata);
     }
 
@@ -271,40 +187,28 @@ public class VodPlaybackController {
     }
 
     public void selectFlag(Flag item) {
+        selectFlag(item, false);
+    }
+
+    private void selectFlag(Flag item, boolean force) {
         if (!state.hasFlags()) return;
-        playbackRetry.reset();
         Flag selected = resolveFlag(item);
-        if (selected.isBlockedByMissingNewPipe()) {
-            host.showDetailMessage(Notify.getMissingModuleMessage(RuntimeModule.NEWPIPE));
-            return;
-        }
-        if (selected.isSelected()) return;
-        activateFlag(selected);
-        seamless(selected);
-    }
-
-    private void activateFlag(Flag selected) {
+        if (!force && selected.isSelected()) return;
         preloader.clear();
-        bindFlag(selected);
-    }
-
-    private void bindFlag(Flag selected) {
         for (Flag flag : state.getFlags()) flag.setSelected(selected);
         host.renderFlagSelection(selected);
         host.renderEpisodes(selected.getEpisodes());
         host.renderQualityVisible(false);
+        seamless(selected);
     }
 
     public void selectEpisode(Episode item) {
         if (!state.hasFlags()) return;
-        playbackRetry.reset();
-        boolean explicit = !host.getVodPlayId().isEmpty();
-        if (explicit) host.clearVodPlayId();
         if (preloader.seek(item)) return;
         saveCurrentHistory();
         Flag selected = state.getFlag();
         for (Flag flag : state.getFlags()) flag.toggle(flag == selected, item);
-        historyPolicy.updateEpisode(state.getHistory(), selected, item, explicit);
+        historyPolicy.updateEpisode(state.getHistory(), state.getFlag(), item);
         host.renderEpisodeSelection(item);
         playEpisode(item);
     }
@@ -328,12 +232,11 @@ public class VodPlaybackController {
         renderPlaybackResult(preload.result(), episode);
         publishPlaybackMetadata(episode);
         preloader.update(preload.result());
-        bindNativeSkip();
     }
 
     private void playEpisode(Episode item) {
         VodPlaybackState.PreloadEntry preload = preloader.consume(item);
-        host.stopPlaybackForEpisodeTransition();
+        host.stopPlaybackForRefresh();
         if (preload == null) {
             requestSelectedEpisode();
             return;
@@ -342,36 +245,14 @@ public class VodPlaybackController {
     }
 
     public void selectQuality(Result result) {
-        selectQuality(result, null);
-    }
-
-    private void selectQuality(Result result, @Nullable VodPlayRequest.YouTubeQuality youTubeQuality) {
         if (!state.hasEpisode()) return;
         if (redirectPush(result)) return;
         long position = host.getPlayerPosition();
         saveCurrentHistory();
-        if (result.getYouTubeDirectQuality() == null) state.setQualityPosition(result.getUrl().getPosition());
+        state.setQualityPosition(result.getUrl().getPosition());
         preloader.clear();
         host.stopPlaybackForRefresh();
-        requestPlayer(state.getFlag(), state.getEpisode(), position, youTubeQuality);
-    }
-
-    @Nullable
-    public Result getYouTubeVideoQualities() {
-        Result result = state.getQuality();
-        return state.hasEpisode() && state.getPlayingRequest() != null && isCurrentResult(result) && result.getYouTubeDirectQuality() != null && result.getUrl().isMulti() ? result : null;
-    }
-
-    public boolean selectYouTubeVideoQuality(Result result, int position) {
-        if (result == null || getYouTubeVideoQualities() != result || position < 0 || position >= result.getUrl().getValues().size()) return false;
-        String videoId = result.getYouTubeQualityVideoId();
-        if (videoId == null) return false;
-        if (position != result.getUrl().getPosition()) selectQuality(result, new VodPlayRequest.YouTubeQuality(videoId, position));
-        return true;
-    }
-
-    private boolean hasQualityRow(Result result) {
-        return result.getYouTubeDirectQuality() == null && result.getUrl().isMulti();
+        requestPlayer(state.getFlag(), state.getEpisode(), position);
     }
 
     public void selectParse(Parse item) {
@@ -399,7 +280,6 @@ public class VodPlaybackController {
     }
 
     private void switchSource(Vod item, boolean autoFallback) {
-        playbackRetry.reset();
         state.setAutoFallback(autoFallback);
         saveCurrentHistory();
         preloader.clear();
@@ -417,76 +297,23 @@ public class VodPlaybackController {
     }
 
     public void playbackError(String msg) {
-        Result quality = state.getQuality();
-        boolean verification = quality.getSabr() != null && SabrSource.verificationError(host.getNativePlaybackError()) != null;
-        if (verification && (state.getPendingRequest() != null || retryVerification(quality))) return;
-        // 2.1.1：非验证类错误先同集重载一次（重新拿播放地址 / 重新解析），别动不动就换源
-        if (!verification && retryPlayback(quality)) return;
-        String direct = verification ? quality.getYouTubeDirectQuality() : null;
         preloader.clear();
-        if (isResolvedPlayback()) cancelResolvedPlayback();
-        if (direct != null) msg = ResUtil.getString(R.string.error_youtube_quality, msg, direct);
-        host.resetPlaybackForError(msg, !verification);
-        if (!verification) fallbackPolicy.playbackError();
-    }
-
-    private boolean retryVerification(Result quality) {
-        VodPlayRequest request = state.getPlayingRequest();
-        if (!isCurrentResult(quality) || request == null || !state.hasEpisode() || isResolvedPlayback()) return false;
-        if (!verificationRetry.tryAcquire(request.getKey(), request.getId())) return false;
-        History history = state.getHistory();
-        long position = host.getPlayerPosition();
-        if (position > 0 && history != null) history.setPosition(position);
-        reloadPlayback();
-        return true;
-    }
-
-    private boolean retryPlayback(Result quality) {
-        VodPlayRequest request = state.getPlayingRequest();
-        if (!isCurrentResult(quality) || request == null || !state.hasEpisode() || isResolvedPlayback()) return false;
-        if (!playbackRetry.tryAcquire(request.getKey(), request.getId())) return false;
-        History history = state.getHistory();
-        long position = host.getPlayerPosition();
-        if (position > 0 && history != null) history.setPosition(position);
-        reloadPlayback();
-        return true;
-    }
-
-    private boolean isResolvedPlayback() {
-        History history = state.getHistory();
-        return history != null && SourceUrl.isResolved(history.getEpisodeUrl());
-    }
-
-    private void cancelResolvedPlayback() {
-        dataSource.cancelContent();
-        state.clearPlayRequest();
-        Source.get().exit();
+        host.resetPlaybackForError(msg);
+        fallbackPolicy.playbackError();
     }
 
     public void playbackEnded() {
         nextEpisode(true);
     }
 
-    private boolean isPlaybackResolutionFailed() {
-        Result result = state.getQuality();
-        return result.hasMsg() && result.getUrl().isEmpty();
-    }
-
     public void replay() {
-        verificationRetry.reset();
-        playbackRetry.reset();
-        History history = state.getHistory();
-        if (history != null) history.setPosition(C.TIME_UNSET);
-        if (isResolvedPlayback() || isPlaybackResolutionFailed() || host.isPlayerEmpty()) reloadPlayback();
+        if (state.getHistory() != null) state.getHistory().setPosition(C.TIME_UNSET);
+        if (host.isPlayerEmpty()) refresh();
         else host.replay(startPositionMs());
     }
 
     public void refresh() {
         saveCurrentHistory();
-        reloadPlayback();
-    }
-
-    private void reloadPlayback() {
         preloader.clear();
         host.stopPlaybackForRefresh();
         restorePlaybackSelection(state.getPlayingRequest());
@@ -507,9 +334,7 @@ public class VodPlaybackController {
     }
 
     private void requestSelectedEpisode() {
-        History history = state.getHistory();
-        if (state.hasFlags() && history != null && SourceUrl.isResolved(history.getEpisodeUrl())) requestSavedEpisode(history);
-        else if (state.hasEpisode()) requestPlayer(state.getFlag(), state.getEpisode(), C.TIME_UNSET);
+        if (state.hasEpisode()) requestPlayer(state.getFlag(), state.getEpisode(), C.TIME_UNSET);
     }
 
     public void nextEpisode(boolean notify) {
@@ -564,86 +389,26 @@ public class VodPlaybackController {
         preloader.onPlayingChanged(host.isPlayerPlaying());
     }
 
-    public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
-        if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) return;
-        if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) onPlaybackSeek();
-        else if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) applyRepeatOpening(oldPosition, newPosition);
-    }
-
-    private void applyRepeatOpening(Player.PositionInfo oldPosition, Player.PositionInfo newPosition) {
-        if (state.getPlayingRequest() == null || oldPosition.adGroupIndex != C.INDEX_UNSET || newPosition.adGroupIndex != C.INDEX_UNSET) return;
-        History history = currentHistory();
-        long opening = history == null ? 0 : history.getOpening();
-        if (opening <= 0 || opening <= newPosition.positionMs || opening >= oldPosition.positionMs) return;
-        Player player = getRepeatingPlayer();
-        int index = newPosition.mediaItemIndex;
-        if (player != null && player.getCurrentMediaItemIndex() == index && player.isCommandAvailable(Player.COMMAND_SEEK_TO_MEDIA_ITEM) && player.getCurrentPosition() < opening) player.seekTo(index, opening);
-    }
-
-    @Nullable
-    private Player getRepeatingPlayer() {
-        Player player = host.getNativeSkipPlayer();
-        return player != null && player.getRepeatMode() == Player.REPEAT_MODE_ONE ? player : null;
-    }
-
-    public void bindNativeSkip() {
-        VodPlayRequest request = state.getPlayingRequest();
-        Player source = request == null ? null : host.getNativeSkipPlayer();
-        if (isObservingNativeSkip(source)) return;
-        releaseNativeSkip();
-        if (source == null) return;
-        List<Region<SkipSegment>> regions = getNativeSkipRegions();
-        if (!regions.isEmpty()) nativeSkipObserver = new PlaybackRegionObserver<>(source, Clock.DEFAULT, regions, segment -> onNativeSkip(source, request, segment));
-    }
-
-    private boolean isObservingNativeSkip(Player player) {
-        return nativeSkipObserver != null && nativeSkipObserver.isObserving(player);
-    }
-
-    private List<Region<SkipSegment>> getNativeSkipRegions() {
-        List<Region<SkipSegment>> regions = new ArrayList<>();
-        History history = currentHistory();
-        for (SkipSegment segment : state.getQuality().getSkipSegments()) {
-            if (!VodSkipPolicy.isEnabled(history, segment)) continue;
-            long end = segment.isToEnd() ? C.TIME_UNSET : segment.getEnd();
-            regions.add(new Region<>(segment.getStart(), end, segment));
-        }
-        return regions;
-    }
-
-    private boolean onNativeSkip(Player source, VodPlayRequest request, SkipSegment segment) {
-        if (state.getPlayingRequest() != request || source != host.getNativeSkipPlayer()) return false;
-        History history = currentHistory();
-        long duration = host.getPlayerDuration();
-        if (isFixedEndingReached(history, source.getCurrentPosition(), duration)) return false;
-        if (segment.isToEnd()) return skipToEnd(history, duration);
-        host.seekPlayback(segment.getEnd());
-        return true;
-    }
-
     public void onTimeChanged(long time, long position, long duration) {
         VodPlayRequest request = state.getPlayingRequest();
         if (request == null) return;
         preloader.onTimeChanged();
         History history = currentHistory();
+        host.setPlaybackEnding(history == null ? 0 : history.getEnding());
         historyPolicy.updateProgress(history, time, position, duration);
-        if (isFixedEndingReached(history, position, duration)) {
-            skipUnmanagedEnding(history, duration, request);
+        if (history != null && duration > 0 && history.getEnding() > 0 && history.getEnding() + position >= duration) {
+            skipEnding(history, duration, request);
             return;
         }
         manualEndingTriggered = false;
-        if (!isObservingNativeSkip(host.getNativeSkipPlayer())) skipSegment(history, position, duration, request);
+        skipSegment(history, position, duration, request);
     }
 
-    private static boolean isFixedEndingReached(History history, long position, long duration) {
-        long ending = history == null ? 0 : history.getEnding();
-        return ending > 0 && ending < duration && position >= duration - ending;
-    }
-
-    private void skipUnmanagedEnding(History history, long duration, VodPlayRequest request) {
-        if (host.isPlaybackEndingManaged() || manualEndingTriggered) return;
-        boolean triggered = skipToEnd(history, duration);
-        if (state.getPlayingRequest() == request) manualEndingTriggered = triggered;
+    private void skipEnding(History history, long duration, VodPlayRequest request) {
+        if (!host.isPlaybackEndingManaged() && !manualEndingTriggered) {
+            boolean triggered = skipToEnd(history, duration);
+            if (state.getPlayingRequest() == request) manualEndingTriggered = triggered;
+        }
     }
 
     private void skipSegment(History history, long position, long duration, VodPlayRequest request) {
@@ -664,7 +429,7 @@ public class VodPlaybackController {
     private boolean skipToEnd(History history, long duration) {
         if (!state.hasEpisode()) return false;
         boolean reversed = history != null && history.isRevPlay();
-        if (getRepeatingPlayer() == null && !state.getRelativeEpisode(reversed ? -1 : 1).isSelected()) {
+        if (!state.getRelativeEpisode(reversed ? -1 : 1).isSelected()) {
             nextEpisode(false);
             return true;
         }
@@ -700,27 +465,17 @@ public class VodPlaybackController {
     public void setOpening(long opening) {
         if (state.getHistory() != null) state.getHistory().setOpening(opening);
         activeSkip = null;
-        preloader.onOpeningChanged();
-        releaseNativeSkip();
-        bindNativeSkip();
+        if (state.getPlayingRequest() != null) preloader.update(state.getQuality());
     }
 
     public void setEnding(long ending) {
         if (state.getHistory() != null) state.getHistory().setEnding(ending);
         clearSkipState();
         host.setPlaybackEnding(ending);
-        bindNativeSkip();
     }
 
     public void setScale(int scale) {
         if (state.getHistory() != null) state.getHistory().setScale(scale);
-    }
-
-    public void setSpeed(float speed) {
-        History history = state.getHistory();
-        if (history == null || !host.getHistoryKey().equals(history.getKey()) || history.getSpeed() == speed) return;
-        history.setSpeed(speed);
-        historyPolicy.saveCurrent(history);
     }
 
     public void setRevSort(boolean revSort) {
@@ -733,10 +488,6 @@ public class VodPlaybackController {
     }
 
     private void detailEmpty(boolean shouldFinish) {
-        if (!host.getVodPlayId().isEmpty()) {
-            showMissingEpisode(state.getHistory(), R.string.error_episode_not_found);
-            return;
-        }
         if (shouldFinish || host.isFromCollect()) {
             host.finishVod();
             return;
@@ -755,7 +506,6 @@ public class VodPlaybackController {
         VodPlayRequest activeRequest = state.getActiveRequest();
         History history = applyDetail(item);
         if (state.hasFlags()) restoreDetail(activeRequest, history);
-        else if (!host.getVodPlayId().isEmpty()) showMissingEpisode(history, R.string.error_episode_not_found);
         else fallbackPolicy.emptyFlag();
     }
 
@@ -763,11 +513,9 @@ public class VodPlaybackController {
         item.checkPic(host.getVodPic());
         item.checkName(host.getVodName());
         List<Flag> flags = item.getFlags();
-        if (host.getVodPlayId().isEmpty()) for (Flag flag : flags) restoreExpandedEpisodes(flag);
         state.setFlags(flags);
-        History history = findHistory(item);
+        History history = historyPolicy.findOrCreate(host.getHistoryKey(), host.getVodMark(), item);
         state.setHistory(history);
-        restoreSavedEpisode(history);
         lastHistory = history;
         host.renderDetail(item, history);
         host.renderFlags(flags);
@@ -776,114 +524,11 @@ public class VodPlaybackController {
         return history;
     }
 
-    private History findHistory(Vod item) {
-        String key = host.getHistoryKey();
-        History history = host.takeCastHistory();
-        History current = state.getHistory();
-        if (history == null && current != null && key.equals(current.getKey())) history = current;
-        String mark = host.getVodPlayId().isEmpty() ? host.getVodMark() : "";
-        return historyPolicy.findOrCreate(key, mark, item, history);
-    }
-
-    private void restoreExpandedEpisodes(Flag flag) {
-        Flag previous = findFlag(flag);
-        if (previous == null || previous == flag) return;
-        for (int i = flag.getEpisodes().size() - 1; i >= 0; i--) restoreExpandedEpisode(flag, previous, i);
-    }
-
-    private void restoreExpandedEpisode(Flag flag, Flag previous, int position) {
-        String id = flag.getEpisodes().get(position).getUrl();
-        if (SourceUrl.isResolved(id)) return;
-        List<Episode> episodes = previous.getEpisodes().stream().filter(episode -> SourceUrl.isResolved(episode.getUrl()) && SourceUrl.original(episode.getUrl()).equals(id)).collect(Collectors.toCollection(ArrayList::new));
-        if (episodes.isEmpty()) return;
-        if (state.getHistory() != null && state.getHistory().isRevSort()) Collections.reverse(episodes);
-        flag.getEpisodes().remove(position);
-        flag.getEpisodes().addAll(position, episodes);
-    }
-
-    private void restoreSavedEpisode(History history) {
-        if (!host.getVodPlayId().isEmpty() || !host.getVodMark().isEmpty()) return;
-        String saved = history.getEpisodeUrl();
-        Flag flag = state.getFlags().stream().filter(item -> item.getFlag().equals(history.getVodFlag())).findFirst().orElse(null);
-        if (flag == null) return;
-        for (int i = 0; i < flag.getEpisodes().size(); i++) if (restoreResolvedSelection(flag, history, saved, i)) return;
-    }
-
-    private boolean restoreResolvedSelection(Flag flag, History history, String saved, int position) {
-        Episode episode = flag.getEpisodes().get(position);
-        String selected = SourceUrl.restore(saved, episode.getUrl());
-        if (selected == null) return false;
-        history.setEpisodeUrl(selected);
-        flag.getEpisodes().set(position, Episode.create(history.getVodRemarks(), episode.getDesc(), selected));
-        return true;
-    }
-
     private void restoreDetail(VodPlayRequest activeRequest, History history) {
-        if (!host.getVodPlayId().isEmpty()) requestPlayId(history);
-        else if (restorePlaybackSelection(activeRequest)) publishPlaybackMetadata(state.getEpisode());
-        else restoreHistorySelection(history);
+        if (restorePlaybackSelection(activeRequest)) publishPlaybackMetadata(state.getEpisode());
+        else selectFlag(history.getFlag(), true);
         if (history.isRevSort()) reverseEpisode(true);
         if (state.getPlayingRequest() != null && !host.hasPlaybackSession()) requestSelectedEpisode();
-    }
-
-    private void restoreHistorySelection(History history) {
-        Flag flag = findFlag(history.getFlag());
-        if (host.getVodMark().isEmpty() && SourceUrl.isResolved(history.getEpisodeUrl()) && (flag == null || !flag.isBlockedByMissingNewPipe())) {
-            requestSavedEpisode(history);
-            return;
-        }
-        if (flag == null) flag = state.getFlags().get(0);
-        if (flag.isBlockedByMissingNewPipe()) {
-            Flag available = getAvailableFlag(flag);
-            if (available != null) resumeAvailableFlag(available, history);
-        } else {
-            activateFlag(flag);
-            seamless(flag);
-        }
-    }
-
-    private void resumeAvailableFlag(Flag flag, History history) {
-        Episode episode = findHistoryEpisode(flag, history);
-        activateFlag(flag);
-        selectEpisode(episode == null ? flag.getEpisodes().get(0) : episode);
-    }
-
-    private void requestSavedEpisode(History history) {
-        VodPlayRequest request = VodPlayRequest.create(host.getVodKey(), history.getFlag(), history.getEpisode());
-        if (restorePlaybackSelection(request)) requestPlayer(state.getFlag(), state.getEpisode(), C.TIME_UNSET);
-        else showMissingEpisode(history, R.string.error_episode_missing);
-    }
-
-    private void requestPlayId(History history) {
-        String value = host.getVodPlayId();
-        Flag preferred = resolveFlag(history.getFlag());
-        if (requestPlayId(preferred, value, true)) return;
-        if (requestPlayId(preferred, Trans.s2t(value), false)) return;
-        showMissingEpisode(history, R.string.error_episode_not_found);
-    }
-
-    private boolean requestPlayId(Flag preferred, String value, boolean matchId) {
-        if (selectPlayId(preferred, value, matchId)) return true;
-        for (Flag flag : state.getFlags()) if (flag != preferred && selectPlayId(flag, value, matchId)) return true;
-        return false;
-    }
-
-    private boolean selectPlayId(Flag flag, String value, boolean matchId) {
-        Episode episode = matchId ? flag.getEpisodes().stream().filter(item -> item.getUrl().equals(value)).findFirst().orElse(null) : flag.findByName(value);
-        if (episode == null) return false;
-        bindFlag(flag);
-        selectEpisode(episode);
-        return true;
-    }
-
-    private void showMissingEpisode(History history, int message) {
-        if (history != null && state.hasFlags()) {
-            Flag flag = getAvailableFlag(resolveFlag(history.getFlag()));
-            if (flag != null) bindFlag(flag);
-        }
-        preloader.clear();
-        cancelResolvedPlayback();
-        host.resetPlaybackForError(ResUtil.getString(message), true);
     }
 
     private boolean restorePlaybackSelection(VodPlayRequest request) {
@@ -896,19 +541,14 @@ public class VodPlaybackController {
         host.renderFlagSelection(flag);
         host.renderEpisodes(flag.getEpisodes());
         host.renderEpisodeSelection(episode);
-        host.renderQualityVisible(hasQualityRow(state.getQuality()));
+        host.renderQualityVisible(state.getQuality().getUrl().isMulti());
         return true;
     }
 
     private void requestPlayer(Flag flag, Episode episode, long startPositionMs) {
-        requestPlayer(flag, episode, startPositionMs, null);
-    }
-
-    private void requestPlayer(Flag flag, Episode episode, long startPositionMs, @Nullable VodPlayRequest.YouTubeQuality youTubeQuality) {
         clearSkipState();
         historyPolicy.updateEpisode(state.getHistory(), flag, episode);
-        VodPlayRequest request = state.createRequest(host.getVodKey(), flag, episode, startPositionMs);
-        if (youTubeQuality != null) request = request.withYouTubeQuality(youTubeQuality);
+        VodPlayRequest request = VodPlayRequest.create(host.getVodKey(), flag, episode, state.isBuiltin(), state.getQualityPosition(), startPositionMs);
         state.setPendingRequest(request);
         publishPlaybackMetadata(episode);
         dataSource.playerContent(request);
@@ -920,11 +560,8 @@ public class VodPlaybackController {
     }
 
     private MediaMetadata publishPlaybackMetadata(Episode episode) {
-        History history = state.getHistory();
-        Result result = state.getPlayingRequest() == null ? null : state.getQuality();
-        Flag flag = state.getFlag();
-        VodPlaybackInfo.update(history, flag, episode);
-        MediaMetadata metadata = VodPlaybackMedia.metadata(history, flag, episode, result);
+        VodPlaybackInfo.update(state.getHistory(), state.getFlag(), episode);
+        MediaMetadata metadata = VodPlaybackMedia.metadata(state.getHistory(), episode);
         state.setPlaybackMetadata(metadata);
         host.renderPlaybackMetadata(metadata);
         return metadata;
@@ -932,18 +569,11 @@ public class VodPlaybackController {
 
     private void seamless(Flag flag) {
         History history = state.getHistory();
-        Episode episode = findHistoryEpisode(flag, history);
-        host.renderQualityVisible(episode != null && episode.isSelected() && hasQualityRow(state.getQuality()));
+        Episode episode = history == null ? null : flag.find(history.getVodRemarks(), host.getVodMark().isEmpty());
+        host.renderQualityVisible(episode != null && episode.isSelected() && state.getQuality().getUrl().isMulti());
         if (episode == null || episode.isSelected()) return;
         history.setVodRemarks(episode.getName());
         selectEpisode(episode);
-    }
-
-    private Episode findHistoryEpisode(Flag flag, History history) {
-        if (history == null) return null;
-        boolean strict = host.getVodMark().isEmpty();
-        if (strict && flag.getFlag().equals(history.getVodFlag()) && SourceUrl.isResolved(history.getEpisodeUrl())) return flag.getEpisodes().stream().filter(episode -> episode.getUrl().equals(history.getEpisodeUrl())).findFirst().orElse(null);
-        return flag.find(history.getVodRemarks(), strict);
     }
 
     private void mergeFlag(Flag activated, Flag item) {
@@ -951,7 +581,6 @@ public class VodPlaybackController {
         if (target == null) {
             state.getFlags().add(item);
         } else {
-            restoreExpandedEpisodes(item);
             target.mergeEpisodes(item.getEpisodes(), state.getHistory() != null && state.getHistory().isRevSort());
             if (target.equals(activated)) host.renderEpisodes(target.getEpisodes());
         }
@@ -960,11 +589,6 @@ public class VodPlaybackController {
     private Flag resolveFlag(Flag item) {
         Flag flag = findFlag(item);
         return flag == null ? state.getFlags().get(0) : flag;
-    }
-
-    @Nullable
-    private Flag getAvailableFlag(Flag flag) {
-        return flag.isBlockedByMissingNewPipe() ? Flag.firstWithEpisodes(state.getFlags()) : flag;
     }
 
     private Flag findFlag(Flag item) {

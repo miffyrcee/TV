@@ -25,9 +25,6 @@
         <package android:name="com.fongmi.runtime.quickjs" />
         <package android:name="com.fongmi.runtime.thunder" />
         <package android:name="com.fongmi.runtime.mpv" />
-        <package android:name="com.fongmi.runtime.ocr" />
-        <package android:name="com.fongmi.runtime.silero" />
-        <package android:name="com.fongmi.runtime.newpipe" />
         <intent>
             <action android:name="android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION" />
             <data android:scheme="package" />
@@ -102,19 +99,13 @@
             android:theme="@android:style/Theme.NoDisplay" />
 
         <activity
-            android:name=".ui.activity.AboutActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden" />
-
-        <activity
-            android:name=".ui.activity.AboutTextActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden" />
-
-        <activity
             android:name=".ui.activity.WebActivity"
             android:enableOnBackInvokedCallback="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize" />
+
+        <receiver android:name=".utils.RuntimeInstaller" android:exported="false" />
 
         <receiver
             android:name=".receiver.ActionReceiver"
@@ -135,6 +126,7 @@
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 
@@ -143,6 +135,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <meta-data android:name="com.fongmi.runtime.catalog" android:value="${runtimeCatalog}" />
 
         <service
             android:name=".api.node.NodeService"

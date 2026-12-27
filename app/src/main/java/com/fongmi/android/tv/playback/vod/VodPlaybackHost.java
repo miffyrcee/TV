@@ -1,9 +1,6 @@
 package com.fongmi.android.tv.playback.vod;
 
-import androidx.annotation.Nullable;
 import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.common.Player;
 
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
@@ -27,15 +24,7 @@ public interface VodPlaybackHost {
 
     String getVodMark();
 
-    String getVodPlayId();
-
-    void clearVodPlayId();
-
     String getHistoryKey();
-
-    default History takeCastHistory() {
-        return null;
-    }
 
     boolean isSiteChangeable();
 
@@ -57,8 +46,6 @@ public interface VodPlaybackHost {
 
     boolean canPreloadNext();
 
-    boolean usesResolvedEpisodeTransition();
-
     boolean isPlayerPlaying();
 
     long getPlayerPosition();
@@ -77,16 +64,7 @@ public interface VodPlaybackHost {
 
     void stopPlaybackForRefresh();
 
-    default void stopPlaybackForEpisodeTransition() {
-        stopPlaybackForRefresh();
-    }
-
-    @Nullable
-    default PlaybackException getNativePlaybackError() {
-        return null;
-    }
-
-    void resetPlaybackForError(String msg, boolean resetTracks);
+    void resetPlaybackForError(String msg);
 
     void replay(long position);
 
@@ -99,24 +77,17 @@ public interface VodPlaybackHost {
         return false;
     }
 
-    @Nullable
-    default Player getNativeSkipPlayer() {
-        return null;
-    }
-
     void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata);
 
     boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata, VodPlayRequest request);
-
-    default boolean updatePreloadedStartPosition(VodPlayRequest request, long positionMs) {
-        return false;
-    }
 
     default boolean seekToPreloaded(VodPlayRequest request) {
         return false;
     }
 
     void clearPreload();
+
+    void loadDanmaku(Result result, History history, Episode episode);
 
     void renderDetail(Vod item, History history);
 

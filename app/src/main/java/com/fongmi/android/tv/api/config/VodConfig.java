@@ -2,8 +2,6 @@ package com.fongmi.android.tv.api.config;
 
 import android.text.TextUtils;
 
-import androidx.annotation.Nullable;
-
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.loader.BaseLoader;
 import com.fongmi.android.tv.api.node.NodeRuntime;
@@ -11,25 +9,21 @@ import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Depot;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Rule;
-import com.fongmi.android.tv.bean.Service;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.utils.UrlUtil;
-import com.fongmi.android.tv.utils.PySourceManager;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.bean.Header;
 import com.github.catvod.bean.Proxy;
 import com.github.catvod.runtime.NodeRuntimeApi;
 import com.github.catvod.utils.Decoder;
 import com.github.catvod.utils.Json;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -39,8 +33,6 @@ public class VodConfig extends BaseConfig {
 
     private static final String TAG = VodConfig.class.getSimpleName();
 
-    /** 2.1.3：本次 load 是否强制联网检查猫源更新（只由 updateNode() 置位，普通 load 走本地缓存）。 */
-    private volatile boolean forceNodeRefresh;
     private Site home;
     private String wall;
     private Parse parse;
@@ -79,13 +71,6 @@ public class VodConfig extends BaseConfig {
         get().clear().config(config).load(callback);
     }
 
-    /** 2.1.3：手动更新猫源（node 配置）——强制联网拉 md5 对比，有变化才下载替换；非 node 配置等同普通 load。 */
-    public static void updateNode(Config config, Callback callback) {
-        VodConfig instance = get().clear().config(config);
-        instance.forceNodeRefresh = true;
-        instance.load(callback);
-    }
-
     public VodConfig init() {
         return config(Config.vod());
     }
@@ -99,25 +84,7 @@ public class VodConfig extends BaseConfig {
         return this;
     }
 
-    @Nullable
-    public Config getSelectedConfig() {
-        return config;
-    }
-
-    public Service getService() {
-        Config selected = getSelectedConfig();
-        return selected == null ? Service.EMPTY : selected.getService();
-    }
-
     public VodConfig clear() {
-        return clear(false);
-    }
-
-    public void destroy() {
-        clear(true);
-    }
-
-    private VodConfig clear(boolean exiting) {
         ads = null;
         doh = null;
         home = null;
@@ -127,8 +94,7 @@ public class VodConfig extends BaseConfig {
         flags = null;
         rules = null;
         parses = null;
-        if (exiting) BaseLoader.get().destroy();
-        else BaseLoader.get().clear();
+        BaseLoader.get().clear();
         RuleConfig.get().invalidate();
         return this;
     }
@@ -160,10 +126,8 @@ public class VodConfig extends BaseConfig {
         NodeRuntime runtime = NodeRuntime.get();
         if (!node) runtime.clear();
         NodeRuntimeApi.LoadedConfig loaded = null;
-        boolean force = forceNodeRefresh;
-        forceNodeRefresh = false;
         try {
-            if (node) loaded = runtime.loadConfig(config.getUrl(), force);
+            if (node) loaded = runtime.loadConfig(config.getUrl());
             String json = node ? loaded.json() : Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
             runtime.prune(loaded, Config.getAll(VOD).stream().map(Config::getUrl).toList(), config.getUrl());
             checkJson(config, Json.parse(json).getAsJsonObject(), loaded);
@@ -207,9 +171,9 @@ public class VodConfig extends BaseConfig {
         initSite(config, object);
         initParse(config, object);
         config.setLogo(Json.safeString(object, "logo"));
+        config.setAssrt(Json.safeString(object, "assrt"));
         config.setNotice(Json.safeString(object, "notice"));
         config.setDanmaku(Json.safeString(object, "danmaku"));
-        config.setService(Service.objectFrom(object.get("service")));
         DepotManager.onSingleLoaded(VOD, config);
     }
 
@@ -241,33 +205,10 @@ public class VodConfig extends BaseConfig {
     private void initSite(Config config, JsonObject object) {
         String spider = Json.safeString(object, "spider");
         BaseLoader.get().parseJar(spider, true);
-        // 用 LinkedHashMap 按 key 去重：Site.hashCode/equals 每次都要 Objects.hash，几百个站点时 distinct() 开销明显
-        LinkedHashMap<String, Site> unique = new LinkedHashMap<>();
-        for (JsonElement element : Json.safeListElement(object, "sites")) {
-            Site site = Site.objectFrom(element, spider);
-            unique.putIfAbsent(site.getKey(), site);
-        }
-        setSites(mergeLocalPy(new ArrayList<>(unique.values())));
+        setSites(Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new)));
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
         setHome(config, getSites().isEmpty() ? new Site() : getSites().stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(getSites().get(0)), false);
-    }
-
-    /** 本地导入的 py 源排在最前面，保证优先被播放器使用。 */
-    private static List<Site> mergeLocalPy(List<Site> remote) {
-        List<Site> items = new ArrayList<>(PySourceManager.sites());
-        items.addAll(remote);
-        return items;
-    }
-
-    /** 本地 py 源增删后刷新站点列表与首页。 */
-    public void refreshLocalPy() {
-        List<Site> current = new ArrayList<>(PySourceManager.sites());
-        current.addAll(getSites().stream().filter(site -> !PySourceManager.isLocalPy(site)).toList());
-        setSites(current);
-        setHome(getConfig(), getSites().isEmpty() ? new Site() : getSites().get(0), true);
-        ConfigEvent.vod();
-        RefreshEvent.home();
     }
 
     private void initParse(Config config, JsonObject object) {

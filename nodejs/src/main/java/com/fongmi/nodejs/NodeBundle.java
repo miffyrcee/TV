@@ -45,31 +45,10 @@ public final class NodeBundle {
     private static final int MAX_MD5_BYTES = 1024;
     private static final int MAX_MANIFEST_BYTES = 32 * 1024;
     private static final String PENDING = ".pending";
-    /** 2.1.3：最近一次强制更新失败的原因（失败时保留旧缓存继续用，界面据此提示「更新失败，继续使用本地缓存」）。 */
-    private static volatile String lastUpdateError = "";
-
-    static String takeUpdateError() {
-        String value = lastUpdateError;
-        lastUpdateError = "";
-        return value;
-    }
     private static final String TRUSTED_KEY = "trusted-key.sha256";
     private static final String HEALTH_INDEX = "module.exports = { start() { global.catServerFactory((req, res) => { req.resume(); res.writeHead(404); res.end(); }).listen(0); } };";
     private static final String HEALTH_CONFIG = "module.exports = {};";
-    private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36";
     private static final OkHttpClient CLIENT = OkHttp.client().newBuilder().connectTimeout(30, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).followSslRedirects(false).build();
-    // 下载大文件（index.js 5MB）专用：不带头部就不加 Accept-Encoding，OkHttp 会自己加 gzip 并解压
-    private static final OkHttpClient DOWNLOAD_CLIENT = new OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build();
-
-    private static Request.Builder request(String url) {
-        return new Request.Builder().url(url).header("User-Agent", USER_AGENT).header("Accept", "*/*");
-    }
     private static final Map<String, Object> SOURCE_LOCKS = new ConcurrentHashMap<>();
     private static final AtomicReference<LoadSession> ACTIVE_LOAD = new AtomicReference<>();
 
@@ -107,15 +86,6 @@ public final class NodeBundle {
     }
 
     static NodeBundle prepare(Context context, String source) throws Exception {
-        return prepare(context, source, false);
-    }
-
-    /**
-     * force=false（默认，启动/普通加载）：本地已有有效 bundle 就直接用，**不发任何网络请求**（md5 侧车也不拉），
-     * 猫源 CDN 抽风/断网也能正常启动，省掉每次启动的 3 个请求与重试等待。
-     * force=true（用户点「更新配置」）：才去拉 md5 对比，有变化才下载替换。
-     */
-    static NodeBundle prepare(Context context, String source, boolean force) throws Exception {
         LoadSession session = new LoadSession();
         LoadSession previous = ACTIVE_LOAD.getAndSet(session);
         if (previous != null) previous.cancel();
@@ -125,7 +95,7 @@ public final class NodeBundle {
             String key = Crypto.sha256(source);
             synchronized (SOURCE_LOCKS.computeIfAbsent(key, ignored -> new Object())) {
                 session.check();
-                return prepare(context, source, key, session, force);
+                return prepare(context, source, key, session);
             }
         } finally {
             ACTIVE_LOAD.compareAndSet(session, null);
@@ -139,36 +109,18 @@ public final class NodeBundle {
         return new NodeBundle(root, Crypto.md5(HEALTH_INDEX), Crypto.md5(HEALTH_CONFIG));
     }
 
-    private static NodeBundle prepare(Context context, String source, String key, LoadSession session, boolean force) throws Exception {
+    private static NodeBundle prepare(Context context, String source, String key, LoadSession session) throws Exception {
         File sourceRoot = new File(context.getFilesDir(), "nodejs/bundles/" + key);
         File active = new File(sourceRoot, "active");
         NodeBundle stored = restorePrevious(active);
         pruneSourceRoot(sourceRoot);
-        // 2.1.3 缓存优先：本地 bundle 有效（且上次已确认能用，不是 pending 半成品）且没要求更新 → 直接返回，不联网
-        // （原来每次启动都要先拉 3 个 md5/manifest 文件，猫源 CDN 抽风时启动就卡/失败）
-        if (stored != null && !force && !stored.isPending()) return stored;
         String indexLocation = companion(source, "index.js");
         String configLocation = companion(source, "index.config.js");
         String configMd5Location = companion(source, "index.config.js.md5");
         String manifestLocation = companion(source, NodeManifest.FILE_NAME);
-        // 猫源站经常抽风：md5 侧车偶尔 1-2 次超时/5xx，这里重试几轮再放弃，
-        // 否则用户点一次「配置取得失败: timeout」要反复重试很多次才成功
-        String indexMd5;
-        String configMd5;
-        String manifestText;
-        try {
-            indexMd5 = retry(() -> fetchMd5(source, session), session);
-            configMd5 = retry(() -> fetchMd5(configMd5Location, session), session);
-            manifestText = retry(() -> fetchOptional(manifestLocation, MAX_MANIFEST_BYTES, session), session);
-        } catch (IOException e) {
-            // 2.1.3：手动更新时联网失败（CDN 抽风/断网）→ 保留旧缓存继续用，别把已经能用的配置搞成「加载失败」
-            if (force && stored != null && !session.isCanceled()) {
-                SpiderDebug.log("NodeBundle", "Update check failed, keep cached bundle: %s", e.getMessage());
-                lastUpdateError = e.getMessage() == null ? e.toString() : e.getMessage();
-                return stored;
-            }
-            throw e;
-        }
+        String indexMd5 = fetchMd5(source, session);
+        String configMd5 = fetchMd5(configMd5Location, session);
+        String manifestText = fetchOptional(manifestLocation, MAX_MANIFEST_BYTES, session);
         String trustedKey = readTrustedKey(sourceRoot);
         if (manifestText == null && !trustedKey.isEmpty()) throw new IOException("Signed Node bundle cannot downgrade to unsigned");
         NodeManifest manifest = manifestText == null ? null : NodeManifest.parse(manifestText);
@@ -176,27 +128,11 @@ public final class NodeBundle {
             session.check();
             return stored;
         }
-        try {
-            return download(context, source, sourceRoot, active, stagingOf(sourceRoot), indexLocation, configLocation, indexMd5, configMd5, manifest, trustedKey, stored, session);
-        } catch (IOException e) {
-            if (stored != null && !session.isCanceled()) {
-                SpiderDebug.log("NodeBundle", "Update download failed, keep cached bundle: %s", e.getMessage());
-                lastUpdateError = e.getMessage() == null ? e.toString() : e.getMessage();
-                return stored;
-            }
-            throw e;
-        }
-    }
-
-    private static File stagingOf(File sourceRoot) {
-        return new File(sourceRoot, "staging-" + UUID.randomUUID());
-    }
-
-    private static NodeBundle download(Context context, String source, File sourceRoot, File active, File staging, String indexLocation, String configLocation, String indexMd5, String configMd5, NodeManifest manifest, String trustedKey, NodeBundle stored, LoadSession session) throws Exception {
+        File staging = new File(sourceRoot, "staging-" + UUID.randomUUID());
         try {
             if (!staging.mkdirs() && !staging.isDirectory()) throw new IOException("Unable to create Node staging directory");
-            File index = retry(() -> copy(indexLocation, new File(staging, "index.js"), MAX_INDEX_BYTES, new File(sourceRoot, ".downloads"), session), session);
-            File config = retry(() -> copy(configLocation, new File(staging, "index.config.js"), MAX_CONFIG_BYTES, new File(sourceRoot, ".downloads"), session), session);
+            File index = copy(indexLocation, new File(staging, "index.js"), MAX_INDEX_BYTES, new File(sourceRoot, ".downloads"), session);
+            File config = copy(configLocation, new File(staging, "index.config.js"), MAX_CONFIG_BYTES, new File(sourceRoot, ".downloads"), session);
             if (!Crypto.equals(index, indexMd5)) throw new IOException("index.js MD5 mismatch");
             if (!Crypto.equals(config, configMd5)) throw new IOException("index.config.js MD5 mismatch");
             String signingKey = verifyStagedManifest(manifest, index, config, trustedKey, staging);
@@ -225,34 +161,6 @@ public final class NodeBundle {
         int slash = path.lastIndexOf('/');
         if (slash < 0) throw new IOException("Node config URL has no parent path");
         return path.substring(0, slash + 1) + name + source.substring(end);
-    }
-
-    private interface Step<T> {
-        T run() throws IOException;
-    }
-
-    /** 网络抖动重试：最多 4 次，间隔 0.6s / 1.2s / 2.4s；被取消（LoadSession）立刻停。 */
-    private static <T> T retry(Step<T> step, LoadSession session) throws IOException {
-        IOException last = null;
-        long wait = 600;
-        for (int i = 0; i < 4; i++) {
-            session.check();
-            try {
-                return step.run();
-            } catch (IOException e) {
-                last = e;
-                if (session.isCanceled() || Thread.currentThread().isInterrupted()) throw e;
-                SpiderDebug.log("NodeBundle", "Retry %d/4 after %s", i + 1, e.getMessage());
-                try {
-                    Thread.sleep(wait);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    throw e;
-                }
-                wait *= 2;
-            }
-        }
-        throw last == null ? new IOException("Node bundle download failed") : last;
     }
 
     private static String fetchMd5(String location, LoadSession session) throws IOException {
@@ -324,43 +232,25 @@ public final class NodeBundle {
         }
     }
 
-    /**
-     * 流式下载（不用 Download：它拒绝非 identity 编码、无 Content-Length 的 chunked 响应也走得很别扭）。
-     * 这里直接 OkHttp：不带 Accept-Encoding → OkHttp 自己加 gzip 并解压，潇洒那类 5MB 包实际只传 1.86MB；
-     * 写 .tmp 再改名，MD5 在 prepare() 里统一校验。
-     */
     private static File downloadFile(String location, File target, long maxBytes, File downloads, LoadSession session) throws IOException {
-        long started = System.currentTimeMillis();
-        Call call = DOWNLOAD_CLIENT.newCall(request(location).build());
+        try (Download download = new Download(new Request.Builder().url(location).build(), target).directory(downloads).maxBytes(maxBytes).strictStatus(false)) {
+            session.attach(download);
+            try {
+                writeDownload(download, session);
+                return target;
+            } finally {
+                session.detach(download);
+            }
+        }
+    }
+
+    private static void writeDownload(Download download, LoadSession session) throws IOException {
+        Call call = CLIENT.newCall(download.request(CLIENT));
         session.attach(call);
-        File tmp = new File(target.getPath() + ".tmp");
-        try (Response response = call.execute()) {
+        try {
+            download.write(call, call.execute(), null);
             session.check();
-            if (!response.isSuccessful()) throw new IOException("HTTP " + response.code() + " for " + location);
-            ResponseBody body = response.body();
-            if (body == null) throw new IOException("Empty Node bundle response");
-            long total = 0;
-            byte[] buffer = new byte[64 * 1024];
-            try (InputStream input = body.byteStream(); FileOutputStream output = new FileOutputStream(tmp)) {
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    session.check();
-                    total += count;
-                    if (total > maxBytes) throw new IOException("Node bundle file is too large");
-                    output.write(buffer, 0, count);
-                }
-                output.flush();
-                output.getFD().sync();
-            }
-            if (total == 0) throw new IOException("Empty Node bundle file");
-            if (!tmp.renameTo(target)) {
-                Path.writeAtomically(target, new FileInputStream(tmp));
-                Path.deleteIfExists(tmp);
-            }
-            SpiderDebug.log("NodeBundle", "Downloaded %s (%d bytes in %d ms)", location, total, System.currentTimeMillis() - started);
-            return target;
         } catch (IOException e) {
-            Path.deleteIfExists(tmp);
             session.check(e);
             throw e;
         } finally {
@@ -406,16 +296,13 @@ public final class NodeBundle {
     }
 
     private static Resource openRemote(String location, LoadSession session, boolean optional) throws IOException {
-        Call call = CLIENT.newCall(request(location).build());
+        Call call = CLIENT.newCall(new Request.Builder().url(location).build());
         session.attach(call);
         Response response = null;
         try {
             response = call.execute();
             session.check();
-            // 可选文件（index.manifest.json）：猫源 CDN 抽风时会回 503 Backend.max_conn / 502 / 504，
-            // 以前只把 404/410 当「没有」，503 一路冒出去 → 用户看到「配置取得失败」。
-            // 可选文件拿不到就当没有（有 trusted-key 的源后面会按「不能降级为无签名」再拦）。
-            if (optional && isOptionalMissing(response.code())) {
+            if (optional && (response.code() == 404 || response.code() == 410)) {
                 response.close();
                 session.detach(call);
                 return null;
@@ -449,10 +336,6 @@ public final class NodeBundle {
         String lower = source.toLowerCase(Locale.ROOT);
         if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("file://") || source.startsWith("/")) return;
         throw new IOException("Node config only supports HTTP, HTTPS, file, or absolute paths");
-    }
-
-    private static boolean isOptionalMissing(int code) {
-        return code == 404 || code == 410 || code == 500 || code == 502 || code == 503 || code == 504;
     }
 
     private static boolean isRemote(String location) {
@@ -793,10 +676,6 @@ public final class NodeBundle {
 
         private synchronized void check() throws InterruptedIOException {
             if (canceled || Thread.currentThread().isInterrupted()) throw canceled(null);
-        }
-
-        private synchronized boolean isCanceled() {
-            return canceled;
         }
 
         private synchronized void check(Throwable cause) throws InterruptedIOException {

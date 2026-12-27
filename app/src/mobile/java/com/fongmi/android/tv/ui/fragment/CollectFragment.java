@@ -111,8 +111,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     }
 
     private void setSites() {
-        // PY 接口站点排到最后（其它站点保持配置顺序）
-        mSites = com.fongmi.android.tv.utils.SearchSites.searchable();
+        mSites = VodConfig.get().getSites().stream().filter(Site::isSearchable).toList();
     }
 
     private void setWidth() {
@@ -165,7 +164,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     public void onItemClick(Vod item) {
         if (item.isAction()) mViewModel.action(item.getSiteKey(), item.getAction());
         else if (item.isFolder()) FolderActivity.start(requireActivity(), item.getSiteKey(), Result.folder(item));
-        else VideoActivity.collect(requireActivity(), item.getSiteKey(), item);
+        else VideoActivity.collect(requireActivity(), item.getSiteKey(), item.getId(), item.getName(), item.getPic());
     }
 
     @Override

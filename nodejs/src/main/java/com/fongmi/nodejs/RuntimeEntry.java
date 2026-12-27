@@ -15,7 +15,6 @@ public final class RuntimeEntry implements NodeRuntimeApi {
 
     @Override
     public void check() throws Exception {
-        NodeEmbedded.require();
         new NodeClient(Runtime.context(), null).check();
     }
 

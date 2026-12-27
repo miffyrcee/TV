@@ -1,6 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.fongmi.gradle.AbiApkPackaging
-import com.fongmi.gradle.GenerateObfuscationDictionaryTask
 
 plugins {
     alias libs.plugins.android.application
@@ -22,8 +21,9 @@ android {
         if (appIdSuffix) applicationIdSuffix appIdSuffix
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
-        versionCode 2103
-        versionName "2.1.3"
+        versionCode 584
+        versionName "5.8.4"
+        manifestPlaceholders.runtimeCatalog = providers.gradleProperty('tvRuntimeCatalog').getOrElse('https://github.com/FongMi/Release/releases/download/module/catalog.json')
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.fongmi.android.tv.event.EventIndex"]
@@ -34,8 +34,12 @@ android {
     flavorDimensions = ["device"]
 
     productFlavors {
-        create('leanback')
-        create('mobile')
+        leanback {
+            dimension "device"
+        }
+        mobile {
+            dimension "device"
+        }
     }
 
     splits {
@@ -50,19 +54,6 @@ android {
     buildFeatures {
         buildConfig = true
         viewBinding = true
-    }
-
-    androidResources {
-        // 内置 Python 运行时：.imy 是 zip 包，必须不压缩（否则导入器每次都要解压整包）
-        noCompress += ['imy', 'pem']
-    }
-
-    packaging {
-        jniLibs {
-            // libnode.so 46.5MB / libpython3.10.so / libcrypto_python.so 等原生库不压缩存太占地：
-            // 允许压缩（装包时系统解压到 lib 目录），APK 能小 20MB 左右
-            useLegacyPackaging = true
-        }
     }
 
     signingConfigs {
@@ -100,10 +91,6 @@ android {
         disable 'ExpiredTargetSdkVersion'
     }
 
-    testOptions {
-        unitTests.includeAndroidResources = true
-    }
-
     compileOptions {
         coreLibraryDesugaringEnabled = true
         sourceCompatibility JavaVersion.VERSION_21
@@ -111,29 +98,14 @@ android {
     }
 }
 
-androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
-    def dictionary = tasks.register("generate${variant.name.capitalize()}ObfuscationDictionary", GenerateObfuscationDictionaryTask) { task ->
-        task.versionCode.set(variant.outputs.first().versionCode)
-        task.outputDirectory.set(layout.buildDirectory.dir("generated/obfuscation/${variant.name}"))
-    }
-    variant.proguardFiles.add(dictionary.flatMap { it.outputDirectory.file('dictionary.pro') })
-}
-
 AbiApkPackaging.configure(project, SingleArtifact.APK.INSTANCE)
 
 dependencies {
-    implementation files('libs/hook-release.aar', 'libs/tvbus-release.aar')
-    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10'
+    implementation fileTree(dir: "libs", include: ["*.aar"])
     implementation project(':catvod')
-    // 内置 Python 运行时：chaquopy 桥接 + Python 启停逻辑直接编进软件本体
-    implementation project(':chaquo')
-    // 内置 Node.js 运行时：libnode/libnodebridge/bootstrap 随 APK 一起安装，不再装 runtime-nodejs 模块
-    implementation project(':nodejs')
     implementation libs.appcompat
-    implementation libs.concurrent.futures
     implementation libs.lifecycle.service
     implementation libs.media
-    implementation libs.bundles.media3
     implementation libs.palette
     implementation libs.recyclerview
     implementation libs.room.runtime
@@ -146,13 +118,13 @@ dependencies {
     implementation libs.customactivityoncrash
     implementation libs.eventbus
     implementation libs.flexbox
+    implementation libs.rtmp.client
     implementation libs.lottie
     implementation libs.material
     implementation libs.materialdesigncolors
-    implementation libs.jsoup
     implementation libs.nanohttpd
+    implementation libs.newpipeextractor
     implementation libs.permissionx
-    implementation libs.protobuf.javalite
     implementation libs.simple.xml
     implementation libs.textdrawable
     leanbackImplementation libs.leanback
@@ -162,12 +134,7 @@ dependencies {
     annotationProcessor libs.room.compiler
     annotationProcessor libs.eventbus.annotation.processor
     annotationProcessor libs.glide.compiler
-    implementation libs.webkit
     coreLibraryDesugaring libs.desugar
-    testImplementation libs.test.junit
-    testImplementation libs.test.mockito
-    testImplementation libs.test.mockwebserver
-    testImplementation libs.test.robolectric
 }
 
 if (file('test.gradle').isFile()) apply from: 'test.gradle'

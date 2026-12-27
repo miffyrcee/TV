@@ -1,11 +1,13 @@
 package com.fongmi.android.tv.api.node;
 
 import android.net.Uri;
+import android.os.Looper;
 import android.text.TextUtils;
 
 import androidx.media3.common.MediaMetadata;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.playback.vod.VodPlaybackHost;
 import com.fongmi.android.tv.playback.vod.VodPlaybackInfo;
 import com.fongmi.android.tv.player.PlaybackSnapshot;
@@ -14,6 +16,11 @@ import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.github.catvod.crawler.SpiderDebug;
 import com.google.gson.JsonObject;
+
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 final class NodePlayback {
 
@@ -70,10 +77,38 @@ final class NodePlayback {
         return result.toString();
     }
 
+    boolean pushDanmaku(String url) {
+        if (url.isEmpty()) return clearDanmaku();
+        App.post(() -> RefreshEvent.danmaku(url));
+        return true;
+    }
+
+    boolean clearDanmaku() {
+        PlaybackService service = Server.get().getService();
+        PlayerManager player = service == null ? null : service.player();
+        if (player == null) return false;
+        App.post(player::clearDanmaku);
+        return true;
+    }
+
     private static PlaybackSnapshot getPlaybackSnapshot() {
         PlaybackService service = Server.get().getService();
         PlayerManager player = service == null ? null : service.player();
-        return PlaybackSnapshot.read(player, 500);
+        if (player == null) return PlaybackSnapshot.empty();
+        if (Looper.myLooper() == Looper.getMainLooper()) return PlaybackSnapshot.capture(player);
+        PlaybackSnapshot pending = PlaybackSnapshot.pending(player);
+        FutureTask<PlaybackSnapshot> task = new FutureTask<>(() -> PlaybackSnapshot.capture(player));
+        App.post(task);
+        try {
+            return task.get(500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            SpiderDebug.log(e);
+        } catch (TimeoutException e) {
+            task.cancel(false);
+        }
+        return pending;
     }
 
     private static String fileName(String value) {

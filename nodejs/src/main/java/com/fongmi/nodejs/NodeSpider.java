@@ -12,7 +12,6 @@ import com.google.gson.JsonParser;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CancellationException;
 
 public final class NodeSpider extends Spider {
 
@@ -21,32 +20,10 @@ public final class NodeSpider extends Spider {
     private final String api;
     private final NodeClient client;
     private volatile Boolean videoCheck;
-    private volatile boolean closed;
-    private String lastExtend = "";
-    private long usedSession;
 
     public NodeSpider(NodeClient client, String api) {
         this.client = client;
         this.api = api;
-        this.usedSession = client.session();
-    }
-
-    /**
-     * 始终用 NodeClient 当前的 session：配置重载后 BaseLoader 会复用缓存的 spider，
-     * 若 session 变了（= JS 侧状态被重置）就先补一次 /init，再照常调用，
-     * 而不是抛 "Node config load was superseded" 让用户看到「爬虫加载失败」。
-     */
-    private synchronized long session() throws Exception {
-        long current = client.session();
-        if (current != usedSession) {
-            JsonObject body = new JsonObject();
-            body.addProperty("ext", lastExtend);
-            body.addProperty("extend", lastExtend);
-            // 先 init 成功再记 session：init 失败时下次调用还会重试
-            client.initialize(current, api, body);
-            usedSession = current;
-        }
-        return current;
     }
 
     static String addMissingActions(String result) {
@@ -78,29 +55,11 @@ public final class NodeSpider extends Spider {
 
     @Override
     public void init(Context context, String extend) throws Exception {
-        checkActive();
-        lastExtend = extend == null ? "" : extend;
-        usedSession = client.session();
         JsonObject body = new JsonObject();
-        body.addProperty("ext", lastExtend);
-        body.addProperty("extend", lastExtend);
-        client.initialize(usedSession, api, body);
-    }
-
-    @Override
-    public void destroy() {
-        close();
-    }
-
-    @Override
-    public synchronized void close() {
-        if (closed) return;
-        closed = true;
-        super.close();
-    }
-
-    private void checkActive() {
-        if (closed) throw new CancellationException("Spider closed");
+        String value = extend == null ? "" : extend;
+        body.addProperty("ext", value);
+        body.addProperty("extend", value);
+        client.initialize(api, body);
     }
 
     @Override
@@ -112,9 +71,8 @@ public final class NodeSpider extends Spider {
 
     @Override
     public String homeVideoContent() throws Exception {
-        checkActive();
-        String result = client.postOptional(session(), NodeRoute.append(api, "/homeVod"), new JsonObject());
-        if (result.isEmpty()) result = client.postOptional(session(), NodeRoute.append(api, "/homeVideo"), new JsonObject());
+        String result = client.postOptional(NodeRoute.append(api, "/homeVod"), new JsonObject());
+        if (result.isEmpty()) result = client.postOptional(NodeRoute.append(api, "/homeVideo"), new JsonObject());
         return addLegacyConfigActions(result);
     }
 
@@ -130,19 +88,7 @@ public final class NodeSpider extends Spider {
 
     @Override
     public String detailContent(List<String> ids) throws Exception {
-        checkActive();
-        if (ids.isEmpty()) return super.detailContent(ids);
-        String first = detail(ids.get(0));
-        if (ids.size() == 1) return first;
-        JsonObject result = JsonParser.parseString(first).getAsJsonObject();
-        JsonArray list = result.getAsJsonArray("list");
-        for (int i = 1; i < ids.size(); i++) appendDetail(list, ids.get(i));
-        return result.toString();
-    }
-
-    private void appendDetail(JsonArray list, String id) throws Exception {
-        JsonObject item = JsonParser.parseString(detail(id)).getAsJsonObject();
-        list.addAll(item.getAsJsonArray("list"));
+        return detail(ids.isEmpty() ? "" : ids.get(0));
     }
 
     @Override
@@ -161,8 +107,7 @@ public final class NodeSpider extends Spider {
 
     @Override
     public String playerContent(String flag, String id, List<String> vipFlags) throws Exception {
-        checkActive();
-        client.setPlayInfo(session(), flag, id);
+        client.setPlayInfo(flag, id);
         JsonObject body = new JsonObject();
         body.addProperty("flag", flag);
         body.addProperty("id", id);
@@ -172,19 +117,17 @@ public final class NodeSpider extends Spider {
 
     @Override
     public String liveContent(String url) throws Exception {
-        checkActive();
         JsonObject body = new JsonObject();
         body.addProperty("url", url);
-        return client.postOptional(session(), NodeRoute.append(api, "/live"), body);
+        return client.postOptional(NodeRoute.append(api, "/live"), body);
     }
 
     @Override
     public boolean manualVideoCheck() throws Exception {
-        checkActive();
         if (videoCheck != null) return videoCheck;
         JsonObject body = new JsonObject();
         body.addProperty("clip", "");
-        String result = client.postOptional(session(), NodeRoute.append(api, "/support"), body);
+        String result = client.postOptional(NodeRoute.append(api, "/support"), body);
         return videoCheck = !result.isEmpty();
     }
 
@@ -193,7 +136,7 @@ public final class NodeSpider extends Spider {
         if (!manualVideoCheck()) return false;
         JsonObject body = new JsonObject();
         body.addProperty("clip", url);
-        String result = client.postOptional(session(), NodeRoute.append(api, "/support"), body);
+        String result = client.postOptional(NodeRoute.append(api, "/support"), body);
         if (result.isEmpty()) {
             videoCheck = false;
             return false;
@@ -203,16 +146,14 @@ public final class NodeSpider extends Spider {
 
     @Override
     public Object[] proxy(Map<String, String> params) throws Exception {
-        checkActive();
-        return client.proxy(session(), api, params);
+        return client.proxy(api, params);
     }
 
     @Override
     public String action(String action) throws Exception {
-        checkActive();
         JsonObject body = new JsonObject();
         body.addProperty("action", action);
-        String result = client.postOrNull(session(), NodeRoute.append(api, "/action"), body);
+        String result = client.postOrNull(NodeRoute.append(api, "/action"), body);
         if (result == null) result = isLegacyConfigSpider() ? detail(action) : "";
         if (result.isEmpty()) return result;
         JsonObject response = JsonParser.parseString(result).getAsJsonObject();
@@ -238,7 +179,6 @@ public final class NodeSpider extends Spider {
     }
 
     private String call(String route, JsonObject body) throws Exception {
-        checkActive();
-        return client.post(session(), NodeRoute.append(api, route), body);
+        return client.post(NodeRoute.append(api, route), body);
     }
 }

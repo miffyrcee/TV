@@ -146,7 +146,6 @@
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/danmaku"
-            android:visibility="gone"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
@@ -172,30 +171,12 @@
         android:orientation="vertical"
         android:paddingBottom="8dp">
 
-        <androidx.appcompat.widget.LinearLayoutCompat
+        <androidx.media3.ui.PlayerSeekView
+            android:id="@+id/seek"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
             android:paddingStart="16dp"
-            android:paddingEnd="8dp">
-
-            <com.fongmi.android.tv.ui.custom.PlayerSeekView
-                android:id="@+id/seek"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1" />
-
-            <androidx.appcompat.widget.AppCompatImageView
-                android:id="@+id/full"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="4dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:scaleType="center"
-                android:src="@drawable/ic_control_full" />
-
-        </androidx.appcompat.widget.LinearLayoutCompat>
+            android:paddingEnd="16dp" />
 
         <include
             android:id="@+id/action"

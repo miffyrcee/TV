@@ -13,19 +13,14 @@ import com.fongmi.android.tv.utils.ResUtil;
 
 public final class PlaybackAction {
 
-    private static final float SPEED_ADJUSTMENT = 0.25f;
-
     public static void setPlaybackMode(PlayerManager player, TextView engine) {
         if (engine != null) engine.setText(getEngineText(player));
     }
 
-    public static void toggleSpeed(PlayerManager player, TextView view) {
-        showSpeedHint(view, player.toggleSpeed());
-    }
-
-    public static void adjustSpeed(PlayerManager player, TextView view, boolean increase) {
-        float adjustment = increase ? SPEED_ADJUSTMENT : -SPEED_ADJUSTMENT;
-        showSpeedHint(view, player.setSpeed(player.getSpeed() + adjustment));
+    public static float toggleSpeed(PlayerManager player, TextView view) {
+        float speed = player.toggleSpeed();
+        showSpeedHint(view, speed);
+        return speed;
     }
 
     public static boolean startSpeedPress(PlayerManager player, TextView view) {
@@ -57,20 +52,16 @@ public final class PlaybackAction {
     }
 
     private static void setSpeedHint(TextView view, float speed) {
-        view.animate().cancel();
         view.setAlpha(1.0f);
+        view.animate().cancel();
         view.setVisibility(View.VISIBLE);
         view.setText(ResUtil.getString(R.string.play_speed_hint, SpeedSetting.format(speed)));
     }
 
     public static void setTracks(PlayerManager player, View text, View audio, View video) {
-        setTracks(player, text, audio, video, false);
-    }
-
-    public static void setTracks(PlayerManager player, View text, View audio, View video, boolean hasVideoQualities) {
         setVisible(text, hasTextTrack(player));
         setVisible(audio, hasAudioTrack(player));
-        setVisible(video, hasVideoQualities || hasVideoTrack(player));
+        setVisible(video, hasVideoTrack(player));
     }
 
     public static void setTracks(PlayerManager player, View text, View audio, View video, View speed) {
@@ -79,8 +70,8 @@ public final class PlaybackAction {
     }
 
     public static void setMediaOptions(PlayerManager player, View edition, View chapter) {
-        setVisible(edition, false);
-        setVisible(chapter, false);
+        setVisible(edition, hasEdition(player));
+        setVisible(chapter, hasChapter(player));
     }
 
     public static void setWebPlaybackMode(boolean active, View... nativeOnlyViews) {
@@ -101,15 +92,23 @@ public final class PlaybackAction {
     }
 
     private static boolean hasAudioTrack(PlayerManager player) {
-        return player != null && player.haveTrack(C.TRACK_TYPE_AUDIO);
+        return player != null && (player.haveTrack(C.TRACK_TYPE_AUDIO) || player.getDecoderMode(C.TRACK_TYPE_AUDIO) != null);
     }
 
     private static boolean hasVideoTrack(PlayerManager player) {
-        return player != null && player.haveTrack(C.TRACK_TYPE_VIDEO);
+        return player != null && (player.haveTrack(C.TRACK_TYPE_VIDEO) || player.getDecoderMode(C.TRACK_TYPE_VIDEO) != null);
     }
 
     private static boolean hasSpeed(PlayerManager player) {
         return player != null && player.isVod();
+    }
+
+    private static boolean hasEdition(PlayerManager player) {
+        return player != null && player.haveEdition();
+    }
+
+    private static boolean hasChapter(PlayerManager player) {
+        return player != null && player.haveChapter();
     }
 
     private static void setVisible(View view, boolean visible) {

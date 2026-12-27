@@ -1,16 +1,12 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Activity;
-import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Bitmap;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -39,13 +35,11 @@ import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.databinding.ViewQrcodeBinding;
 import com.fongmi.android.tv.utils.QRCode;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.Runtime;
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import com.google.android.material.textfield.TextInputEditText;
@@ -74,7 +68,7 @@ public final class SpiderDialog implements LifecycleEventObserver {
     private final CompletableFuture<String> result = new CompletableFuture<>();
     private final Map<String, Input> inputs = new LinkedHashMap<>();
     private final Map<Integer, ButtonOptions> buttons = new LinkedHashMap<>();
-    private final Function<String, CompletableFuture<String>> callback;
+    private final Function<String, CompletableFuture<String>> onAction;
     private CompletableFuture<String> action;
     private FragmentActivity activity;
     private AlertDialog dialog;
@@ -82,7 +76,6 @@ public final class SpiderDialog implements LifecycleEventObserver {
     private TextView message;
     private Button copy;
     private ImageView qrcode;
-    private int qrcodeSize;
     private ImageView image;
     private RequestManager images;
 
@@ -90,8 +83,8 @@ public final class SpiderDialog implements LifecycleEventObserver {
         return show(options, null);
     }
 
-    public static CompletableFuture<String> show(String options, Function<String, CompletableFuture<String>> callback) {
-        SpiderDialog request = new SpiderDialog(callback);
+    public static CompletableFuture<String> show(String options, Function<String, CompletableFuture<String>> onAction) {
+        SpiderDialog request = new SpiderDialog(onAction);
         CompletableFuture<String> completion = request.result.whenCompleteAsync((value, error) -> request.close(), App::post);
         completion.whenComplete((value, error) -> {
             if (completion.isCancelled()) request.cancel();
@@ -100,8 +93,8 @@ public final class SpiderDialog implements LifecycleEventObserver {
         return completion;
     }
 
-    private SpiderDialog(Function<String, CompletableFuture<String>> callback) {
-        this.callback = callback;
+    private SpiderDialog(Function<String, CompletableFuture<String>> onAction) {
+        this.onAction = onAction;
     }
 
     private void showDialog(String options) {
@@ -111,7 +104,7 @@ public final class SpiderDialog implements LifecycleEventObserver {
             if (!(current instanceof FragmentActivity owner)) throw new IllegalStateException("No Activity available for dialog");
             activity = owner;
             JSONObject json = new JSONObject(options);
-            MaterialAlertDialogBuilder builder = new GlassAlertBuilder(activity).setTitle(json.optString("title"));
+            MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity).setTitle(json.optString("title"));
             bindContent(builder, json);
             bindButtons(builder, json.has("buttons") ? json.getJSONArray("buttons") : null);
             dialog = builder.create();
@@ -132,43 +125,31 @@ public final class SpiderDialog implements LifecycleEventObserver {
     }
 
     private void bindContent(MaterialAlertDialogBuilder builder, JSONObject options) throws JSONException {
-        LinearLayout content = createContent(builder.getContext());
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(ResUtil.dp2px(24), ResUtil.dp2px(8), ResUtil.dp2px(24), ResUtil.dp2px(8));
         bindMessage(content, flag(options, "copyable", false));
         setMessage(options.optString("message"));
-        qrcodeSize = readQRCodeSize(options);
-        qrcode = addQRCode(content);
+        qrcode = addImage(content);
         image = addImage(content);
         image.setContentDescription(activity.getString(R.string.dialog_image));
         if (options.has("qrcode")) setQRCode(options.get("qrcode"));
         if (options.has("image")) setImage(options.get("image"));
         bindInputs(content, options.has("inputs") ? options.getJSONArray("inputs") : null);
-        ScrollView scroll = new ScrollView(content.getContext());
+        ScrollView scroll = new ScrollView(activity);
         scroll.addView(content);
         builder.setView(scroll);
     }
 
-    private static LinearLayout createContent(Context context) {
-        int inset = ResUtil.dp2px(context, 24);
-        int spacing = ResUtil.dp2px(context, 8);
-        LinearLayout content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(inset, spacing, inset, 0);
-        GradientDrawable divider = new GradientDrawable();
-        divider.setColor(Color.TRANSPARENT);
-        divider.setSize(0, spacing);
-        content.setDividerDrawable(divider);
-        content.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
-        return content;
-    }
-
     private void bindMessage(LinearLayout content, boolean copyable) {
-        message = new MaterialTextView(content.getContext());
+        message = new MaterialTextView(activity);
         message.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge);
         message.setTextIsSelectable(copyable);
         message.setOnKeyListener(this::onFocusKey);
+        message.setPadding(0, 0, 0, ResUtil.dp2px(8));
         content.addView(message, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (!copyable) return;
-        copy = new MaterialButton(content.getContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        copy = new MaterialButton(activity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
         copy.setText(android.R.string.copy);
         copy.setOnClickListener(this::copyMessage);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -209,37 +190,19 @@ public final class SpiderDialog implements LifecycleEventObserver {
         Util.copy(message.getText().toString());
     }
 
-    private ImageView addQRCode(LinearLayout content) {
-        ImageView view = ViewQrcodeBinding.inflate(LayoutInflater.from(content.getContext()), content, false).getRoot();
-        int size = ResUtil.dp2px(view.getContext(), qrcodeSize);
-        view.setMaxWidth(size);
-        view.setMaxHeight(size);
-        view.setVisibility(View.GONE);
-        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) view.getLayoutParams();
-        params.gravity = Gravity.CENTER_HORIZONTAL;
-        content.addView(view, params);
-        return view;
-    }
-
-    private int readQRCodeSize(JSONObject options) throws JSONException {
-        if (!options.has("qrcodeSize")) return QRCode.DEFAULT_SIZE;
-        Object value = options.get("qrcodeSize");
-        if (!(value instanceof Number size) || size.doubleValue() != size.intValue() || size.intValue() < 1 || size.intValue() > QRCode.DEFAULT_SIZE) throw new IllegalArgumentException("Dialog qrcodeSize must be a whole number from 1 to " + QRCode.DEFAULT_SIZE);
-        return size.intValue();
-    }
-
     private ImageView addImage(LinearLayout content) {
-        ImageView view = new ImageView(content.getContext());
+        ImageView view = new ImageView(activity);
         view.setVisibility(View.GONE);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ResUtil.dp2px(220));
+        params.topMargin = params.bottomMargin = ResUtil.dp2px(8);
         content.addView(view, params);
         return view;
     }
 
     private void setQRCode(Object code) {
         if (!(code instanceof String value) || value.isBlank()) throw new IllegalArgumentException("Dialog qrcode must be a nonempty string");
-        Bitmap bitmap = QRCode.getThemedBitmap(qrcode.getContext(), value, qrcodeSize, 4);
+        Bitmap bitmap = QRCode.getBitmap(value, 220, 4);
         if (bitmap == null) throw new IllegalArgumentException("Dialog qrcode cannot be encoded");
         qrcode.setImageBitmap(bitmap);
         qrcode.setContentDescription(value);
@@ -285,7 +248,7 @@ public final class SpiderDialog implements LifecycleEventObserver {
         if (name.isBlank() || inputs.containsKey(name)) throw new IllegalArgumentException("Dialog input names must be nonempty and unique");
         String type = field.optString("type", "text");
         int style = type.equals("select") ? com.google.android.material.R.attr.textInputOutlinedExposedDropdownMenuStyle : com.google.android.material.R.attr.textInputStyle;
-        TextInputLayout layout = new TextInputLayout(content.getContext(), null, style);
+        TextInputLayout layout = new TextInputLayout(activity, null, style);
         layout.setHint(field.optString("label", name));
         layout.setHelperText(field.optString("helperText"));
         layout.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
@@ -293,7 +256,9 @@ public final class SpiderDialog implements LifecycleEventObserver {
         EditText input = createInput(layout, type);
         input.setOnKeyListener(this::onFocusKey);
         layout.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        content.addView(layout, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = ResUtil.dp2px(8);
+        content.addView(layout, params);
         int min = inputLimit(field, multiple ? "minItems" : "minLength", 0);
         int max = inputLimit(field, multiple ? "maxItems" : "maxLength", Integer.MAX_VALUE);
         if (max < min) throw new IllegalArgumentException("Invalid dialog input limits");
@@ -309,7 +274,12 @@ public final class SpiderDialog implements LifecycleEventObserver {
     }
 
     private EditText createInput(TextInputLayout layout, String type) {
-        if (type.equals("select")) return createSelect(layout);
+        if (type.equals("select")) {
+            MaterialAutoCompleteTextView input = new MaterialAutoCompleteTextView(layout.getContext());
+            input.setInputType(InputType.TYPE_NULL);
+            input.setKeyListener(null);
+            return input;
+        }
         TextInputEditText input = new TextInputEditText(layout.getContext());
         if (type.equals("multiselect")) {
             input.setInputType(InputType.TYPE_NULL);
@@ -325,16 +295,6 @@ public final class SpiderDialog implements LifecycleEventObserver {
             input.setMinLines(3);
             input.setGravity(Gravity.TOP | Gravity.START);
         }
-        return input;
-    }
-
-    private MaterialAutoCompleteTextView createSelect(TextInputLayout layout) {
-        layout.setBoxBackgroundColor(MaterialColors.getColor(layout, com.google.android.material.R.attr.colorSurfaceContainerHigh));
-        MaterialAutoCompleteTextView input = new MaterialAutoCompleteTextView(layout.getContext());
-        input.setInputType(InputType.TYPE_NULL);
-        input.setKeyListener(null);
-        input.setDropDownBackgroundDrawable(null);
-        input.setDropDownBackgroundTint(MaterialColors.getColor(layout, com.google.android.material.R.attr.colorSurfaceContainerHighest));
         return input;
     }
 
@@ -359,7 +319,7 @@ public final class SpiderDialog implements LifecycleEventObserver {
             CharSequence[] labels = input.choices.stream().map(choice -> choice.label).toArray(CharSequence[]::new);
             boolean[] checked = new boolean[labels.length];
             for (int i = 0; i < checked.length; i++) checked[i] = input.checked.contains(input.choices.get(i).value);
-            AlertDialog choices = new GlassAlertBuilder(activity).setTitle(input.layout.getHint())
+            AlertDialog choices = new MaterialAlertDialogBuilder(activity).setTitle(input.layout.getHint())
                     .setMultiChoiceItems(labels, checked, (dialog, which, selected) -> checked[which] = selected)
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> applyChoices(input, checked))
                     .setNegativeButton(android.R.string.cancel, null).create();
@@ -443,7 +403,7 @@ public final class SpiderDialog implements LifecycleEventObserver {
         String label = button.getString("label");
         if (id.isBlank() || label.isBlank() || !ids.add(id)) throw new IllegalArgumentException("Dialog buttons require unique ids and nonempty labels");
         boolean close = flag(button, "close", true);
-        if (!close && callback == null) throw new IllegalArgumentException("Nonclosing dialog buttons require callback");
+        if (!close && onAction == null) throw new IllegalArgumentException("Nonclosing dialog buttons require onAction");
         return new ButtonOptions(id, label, close, validateNames(button.has("validate") ? button.getJSONArray("validate") : null), flag(button, "enabled", true));
     }
 
@@ -483,7 +443,7 @@ public final class SpiderDialog implements LifecycleEventObserver {
         try {
             if (!validateInputs(button)) return;
             String event = inputEvent(button.id);
-            if (callback == null) {
+            if (onAction == null) {
                 result.complete(event);
             } else {
                 startAction(which, button, event);
@@ -501,7 +461,7 @@ public final class SpiderDialog implements LifecycleEventObserver {
 
     private void startAction(int which, ButtonOptions button, String event) {
         setBusy(true, which);
-        action = Objects.requireNonNull(callback.apply(event));
+        action = Objects.requireNonNull(onAction.apply(event));
         CompletableFuture<String> current = action;
         current.whenComplete((update, error) -> App.post(() -> completeAction(current, which, button, update, error)));
     }

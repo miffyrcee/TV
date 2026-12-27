@@ -5,7 +5,6 @@ import android.os.Parcelable;
 import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.config.VodConfig;
@@ -15,7 +14,7 @@ import com.fongmi.android.tv.gson.HeaderAdapter;
 import com.fongmi.android.tv.gson.MsgAdapter;
 import com.fongmi.android.tv.gson.SkipAdapter;
 import com.fongmi.android.tv.gson.UrlAdapter;
-import com.fongmi.android.tv.player.extractor.SabrSource;
+import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.utils.Auth;
 import com.github.catvod.utils.Trans;
@@ -28,7 +27,6 @@ import org.simpleframework.xml.Path;
 import org.simpleframework.xml.Root;
 import org.simpleframework.xml.core.Persister;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -39,9 +37,6 @@ import java.util.Map;
 
 @Root(name = "rss", strict = false)
 public class Result implements Parcelable {
-
-    public static final int YOUTUBE_DIRECT_QUALITY = 0;
-    public static final int YOUTUBE_SABR_QUALITY = 1;
 
     @Path("class")
     @ElementList(entry = "ty", required = false, inline = true)
@@ -66,15 +61,6 @@ public class Result implements Parcelable {
     private Map<String, String> header;
 
     private transient Auth.Context auth;
-    private transient SabrSource sabr;
-    private transient String sabrUrl;
-    private transient String youTubeVideoId;
-    private transient String youTubeUrl;
-    private transient String youTubeDirectQuality;
-    private transient String rtspRange;
-    private transient List<Episode> resolvedEpisodes;
-    private transient File torrentFile;
-    private transient boolean direct;
 
     @SerializedName("msg")
     @JsonAdapter(MsgAdapter.class)
@@ -209,22 +195,6 @@ public class Result implements Parcelable {
         return list == null ? Collections.emptyList() : list;
     }
 
-    public List<Episode> getResolvedEpisodes() {
-        return resolvedEpisodes == null ? Collections.emptyList() : resolvedEpisodes;
-    }
-
-    public void setResolvedEpisodes(List<Episode> episodes) {
-        this.resolvedEpisodes = episodes;
-    }
-
-    public File getTorrentFile() {
-        return torrentFile;
-    }
-
-    public void setTorrentFile(File file) {
-        this.torrentFile = file;
-    }
-
     public void setList(List<Vod> list) {
         this.list = list;
     }
@@ -238,17 +208,6 @@ public class Result implements Parcelable {
     }
 
     public void setUrl(String url) {
-        boolean changed = !getUrl().v().equals(url);
-        if (changed && getYouTubeVideoId() != null) {
-            youTubeVideoId = null;
-            youTubeUrl = null;
-        }
-        if (changed && (youTubeDirectQuality != null || getSabr() != null)) {
-            if (youTubeDirectQuality != null) this.url = null;
-            youTubeDirectQuality = null;
-            sabr = null;
-            sabrUrl = null;
-        }
         this.url = getUrl().replace(url);
     }
 
@@ -297,51 +256,6 @@ public class Result implements Parcelable {
         this.auth = auth;
     }
 
-    public SabrSource getSabr() {
-        return sabrUrl != null && sabrUrl.equals(getUrl().v()) ? sabr : null;
-    }
-
-    public void useYouTubeSource(@Nullable SabrSource sabr, @Nullable Url qualities) {
-        setDirect();
-        this.sabr = sabr;
-        if (qualities == null) {
-            sabrUrl = sabr == null ? null : getUrl().v();
-            youTubeDirectQuality = null;
-        } else {
-            url = qualities;
-            sabrUrl = qualities.v(YOUTUBE_SABR_QUALITY);
-            youTubeDirectQuality = qualities.n(YOUTUBE_DIRECT_QUALITY);
-        }
-        header = null;
-        auth = null;
-        click = null;
-        format = null;
-    }
-
-    public void selectYouTubeQuality(int position) {
-        if (youTubeDirectQuality != null && position >= 0) getUrl().set(position);
-    }
-
-    @Nullable
-    public String getYouTubeVideoId() {
-        return youTubeDirectQuality != null || getUrl().v().equals(youTubeUrl) ? youTubeVideoId : null;
-    }
-
-    public void setYouTubeVideoId(String videoId) {
-        youTubeVideoId = videoId;
-        youTubeUrl = getUrl().v();
-    }
-
-    @Nullable
-    public String getYouTubeQualityVideoId() {
-        return youTubeDirectQuality == null || sabr == null ? null : sabr.videoId();
-    }
-
-    @Nullable
-    public String getYouTubeDirectQuality() {
-        return youTubeDirectQuality;
-    }
-
     public void setHeader(Map<String, String> header) {
         if (getHeader().isEmpty()) this.header = header;
     }
@@ -381,6 +295,7 @@ public class Result implements Parcelable {
     }
 
     public List<Danmaku> getDanmaku() {
+        if (!DanmakuSetting.isLoad()) return new ArrayList<>();
         return danmaku = danmaku == null ? new ArrayList<>() : danmaku;
     }
 
@@ -431,13 +346,6 @@ public class Result implements Parcelable {
         this.parse = parse;
     }
 
-    public void setDirect() {
-        parse = 0;
-        jx = 0;
-        playUrl = "";
-        direct = true;
-    }
-
     public Integer getCode() {
         return code == null ? 0 : code;
     }
@@ -452,14 +360,6 @@ public class Result implements Parcelable {
 
     public void setDrm(Drm drm) {
         this.drm = drm;
-    }
-
-    public String getRtspRange() {
-        return rtspRange;
-    }
-
-    public void setRtspRange(String rtspRange) {
-        this.rtspRange = rtspRange;
     }
 
     public Timeshift getTimeshift() {
@@ -487,7 +387,7 @@ public class Result implements Parcelable {
     }
 
     public boolean isUseParse() {
-        if (direct || !VodConfig.hasParse()) return false;
+        if (!VodConfig.hasParse()) return false;
         return (getPlayUrl().isEmpty() && VodConfig.get().getFlags().contains(getFlag())) || getJx() == 1;
     }
 

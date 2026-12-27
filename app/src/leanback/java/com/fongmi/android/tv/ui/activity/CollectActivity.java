@@ -3,16 +3,17 @@ package com.fongmi.android.tv.ui.activity;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Parcelable;
 import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
-import androidx.fragment.app.FragmentPagerAdapter;
+import androidx.fragment.app.FragmentStatePagerAdapter;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
 import androidx.lifecycle.ViewModelProvider;
-import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
 import androidx.viewpager.widget.ViewPager;
@@ -25,24 +26,19 @@ import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.databinding.ActivityCollectBinding;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.setting.Setting;
-import com.fongmi.android.tv.ui.adapter.CollectSiteAdapter;
+import com.fongmi.android.tv.ui.adapter.CollectAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.fragment.CollectFragment;
 import com.fongmi.android.tv.utils.ResUtil;
-import com.fongmi.android.tv.utils.SearchSites;
 import com.google.gson.reflect.TypeToken;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * TV 搜索结果页（竖排）：左边是站点列表（VerticalGridView），右边是该站点的搜索结果（ViewPager）。
- * 遥控器上下选站点、右键进结果网格；结果网格里按返回回到站点列。
- */
 public class CollectActivity extends BaseActivity {
 
     private ActivityCollectBinding mBinding;
-    private CollectSiteAdapter mAdapter;
+    private CollectAdapter mAdapter;
     private SiteViewModel mViewModel;
     private List<Site> mSites;
     private View mOldView;
@@ -85,21 +81,16 @@ public class CollectActivity extends BaseActivity {
         search();
     }
 
-    private boolean syncing;
-
     @Override
     protected void initEvent() {
         mBinding.pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
             @Override
             public void onPageSelected(int position) {
-                if (syncing) return;
-                syncing = true;
-                mAdapter.setSelected(position);
-                mBinding.collectSites.setSelectedPosition(position);
-                syncing = false;
+                mBinding.recycler.setSelectedPosition(position);
+                mBinding.recycler.requestFocus();
             }
         });
-        mBinding.collectSites.addOnChildViewHolderSelectedListener(new OnChildViewHolderSelectedListener() {
+        mBinding.recycler.addOnChildViewHolderSelectedListener(new OnChildViewHolderSelectedListener() {
             @Override
             public void onChildViewHolderSelected(@NonNull RecyclerView parent, @Nullable RecyclerView.ViewHolder child, int position, int subposition) {
                 onChildSelected(child);
@@ -108,8 +99,9 @@ public class CollectActivity extends BaseActivity {
     }
 
     private void setRecyclerView() {
-        mBinding.collectSites.setVerticalSpacing(ResUtil.dp2px(8));
-        mBinding.collectSites.setAdapter(mAdapter = new CollectSiteAdapter());
+        mBinding.recycler.setHorizontalSpacing(ResUtil.dp2px(16));
+        mBinding.recycler.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+        mBinding.recycler.setAdapter(mAdapter = new CollectAdapter());
     }
 
     private void setViewModel() {
@@ -131,12 +123,10 @@ public class CollectActivity extends BaseActivity {
     }
 
     private void setSites() {
-        // PY 接口站点排到最后（其它站点保持配置顺序）
-        mSites = SearchSites.searchable();
+        mSites = VodConfig.get().getSites().stream().filter(Site::isSearchable).toList();
     }
 
     private void setPager() {
-        mBinding.pager.setOffscreenPageLimit(1);
         mBinding.pager.setAdapter(new PageAdapter(getSupportFragmentManager()));
     }
 
@@ -158,18 +148,9 @@ public class CollectActivity extends BaseActivity {
     private final Runnable mRunnable = new Runnable() {
         @Override
         public void run() {
-            int position = mBinding.collectSites.getSelectedPosition();
-            if (position < 0 || position >= mAdapter.getItemCount() || mBinding.pager.getCurrentItem() == position) return;
-            syncing = true;
-            mBinding.pager.setCurrentItem(position);
-            syncing = false;
+            mBinding.pager.setCurrentItem(mBinding.recycler.getSelectedPosition());
         }
     };
-
-    /** 结果网格按左键（最左列）时把焦点挪回站点列。 */
-    public boolean focusSites() {
-        return mBinding.collectSites.requestFocus();
-    }
 
     @Override
     protected void onBackInvoked() {
@@ -177,16 +158,10 @@ public class CollectActivity extends BaseActivity {
         super.onBackInvoked();
     }
 
-    /**
-     * 2.1.2：改继承 FragmentPagerAdapter（原先 FragmentStatePagerAdapter）——
-     * 每来一个站点结果就 notifyDataSetChanged，前者会把已有页面 fragment 全部销毁重建
-     * （重建时 initView 又 addVideo 整页结果），N 个站点就有 O(N^2) 的卡片创建 → TV 上搜索结果页卡死。
-     * FragmentPagerAdapter 用 attach/detach 保住已有 fragment，只有新增位置才会新建。
-     */
-    class PageAdapter extends FragmentPagerAdapter {
+    class PageAdapter extends FragmentStatePagerAdapter {
 
         public PageAdapter(@NonNull FragmentManager fm) {
-            super(fm, BEHAVIOR_SET_USER_VISIBLE_HINT);
+            super(fm);
         }
 
         @NonNull
@@ -200,5 +175,18 @@ public class CollectActivity extends BaseActivity {
             return mAdapter.getItemCount();
         }
 
+        @Override
+        public void destroyItem(@NonNull ViewGroup container, int position, @NonNull Object object) {
+        }
+
+        @Nullable
+        @Override
+        public Parcelable saveState() {
+            return null;
+        }
+
+        @Override
+        public void restoreState(@Nullable Parcelable state, @Nullable ClassLoader loader) {
+        }
     }
 }

@@ -90,23 +90,14 @@ public final class BrowserWebView extends WebView {
         FRAME
     }
 
-    public record PlaybackState(PlaybackType type, boolean playing, boolean buffering, boolean ended, int width, int height, long positionMs, long durationMs, boolean started, int mediaError) {
+    public record PlaybackState(PlaybackType type, boolean playing, boolean buffering, boolean ended, int width, int height, long positionMs, long durationMs, boolean started) {
 
         private static PlaybackState from(String value) throws JSONException {
             JSONArray array = new JSONArray(value);
             int index = array.optInt(0, -1);
             if (index < 0 || index >= PlaybackType.values().length) throw new JSONException("Unknown playback type");
             PlaybackType type = PlaybackType.values()[index];
-            boolean playing = array.getBoolean(1);
-            boolean buffering = array.getBoolean(2);
-            boolean ended = array.getBoolean(3);
-            int width = array.optInt(4);
-            int height = array.optInt(5);
-            long positionMs = Math.max(0, array.optLong(6));
-            long durationMs = array.optLong(7, -1);
-            boolean started = array.optBoolean(8);
-            int mediaError = array.optInt(9);
-            return new PlaybackState(type, playing, buffering, ended, width, height, positionMs, durationMs, started, mediaError);
+            return new PlaybackState(type, array.getBoolean(1), array.getBoolean(2), array.getBoolean(3), array.optInt(4), array.optInt(5), Math.max(0, array.optLong(6)), array.optLong(7, -1), array.optBoolean(8));
         }
 
         public boolean isSeekable() {
@@ -244,27 +235,19 @@ public final class BrowserWebView extends WebView {
     private void scanTarget() {
         int load = loadGeneration;
         int page = pageGeneration;
-        if (!canObservePlayback(load, page)) return;
+        if (!isCurrentPlayback(load, page) || playbackPaused) return;
         evaluateJavascript(BrowserScripts.ACTIVATE, value -> onTargetScanned(load, page, value));
     }
 
-    private void requestTargetScan() {
-        if (!canObservePlayback(loadGeneration, pageGeneration)) return;
-        removeCallbacks(targetTask);
-        post(targetTask);
-    }
-
     private void onTargetScanned(int load, int page, String value) {
-        if (!canObservePlayback(load, page)) return;
+        if (!isCurrentPlayback(load, page) || playbackPaused) return;
         PlaybackState state = parseState(value);
         targetReady = state != null;
         if (state != null) {
             if (state.type() != PlaybackType.PAGE) reportChallenge(false);
-            if (state.type() == PlaybackType.VIDEO && getAlpha() != 1f) setAlpha(1f);
-            if (getAlpha() == 1f) reportState(load, page, state);
+            reportState(state);
+            if (state.type() == PlaybackType.VIDEO && !state.ended()) scheduleStatePoll(state);
         }
-        if (!canObservePlayback(load, page)) return;
-        scheduleStatePoll(state);
         removeCallbacks(targetTask);
         postDelayed(targetTask, state != null && state.type() != PlaybackType.PAGE ? TARGET_SCAN_DELAY : STARTUP_SCAN_DELAY);
     }
@@ -296,7 +279,7 @@ public final class BrowserWebView extends WebView {
         playbackPaused = false;
         cancelPlaybackTasks();
         evaluateJavascript(BrowserScripts.PLAY, null);
-        requestTargetScan();
+        post(targetTask);
     }
 
     public void seekVideo(long positionMs) {
@@ -390,8 +373,8 @@ public final class BrowserWebView extends WebView {
         return url.equals(view.getUrl());
     }
 
-    private boolean canObservePlayback(int load, int page) {
-        return isPlayback() && playbackActive && !awaitingPlaybackStart && !playbackPaused && isCurrentPageLoad(load, page);
+    private boolean isCurrentPlayback(int load, int page) {
+        return isPlayback() && playbackActive && !awaitingPlaybackStart && isCurrentPageLoad(load, page);
     }
 
     private boolean isCurrentPageLoad(int load, int page) {
@@ -437,25 +420,25 @@ public final class BrowserWebView extends WebView {
     private void pollState() {
         int load = loadGeneration;
         int page = pageGeneration;
-        if (!canObservePlayback(load, page) || !targetReady) return;
+        if (!isCurrentPlayback(load, page) || playbackPaused || !targetReady) return;
         evaluateJavascript(BrowserScripts.STATE, value -> onStatePolled(load, page, value));
     }
 
     private void onStatePolled(int load, int page, String value) {
-        if (!canObservePlayback(load, page)) return;
+        if (!isCurrentPlayback(load, page) || playbackPaused) return;
         PlaybackState state = parseState(value);
         if (state == null) {
             targetReady = false;
-            requestTargetScan();
+            removeCallbacks(targetTask);
+            post(targetTask);
             return;
         }
-        reportState(load, page, state);
-        if (canObservePlayback(load, page)) scheduleStatePoll(state);
+        reportState(state);
+        if (state.type() == PlaybackType.VIDEO && !state.ended()) scheduleStatePoll(state);
     }
 
-    private void scheduleStatePoll(@Nullable PlaybackState state) {
+    private void scheduleStatePoll(@NonNull PlaybackState state) {
         removeCallbacks(stateTask);
-        if (state == null || state.type() != PlaybackType.VIDEO || state.ended()) return;
         postDelayed(stateTask, state.started() ? STATE_POLL_DELAY : STARTUP_POLL_DELAY);
     }
 
@@ -468,12 +451,11 @@ public final class BrowserWebView extends WebView {
         }
     }
 
-    private void reportState(int load, int page, @NonNull PlaybackState state) {
+    private void reportState(@NonNull PlaybackState state) {
         boolean changed = !state.equals(playbackState);
-        if (state.mediaError() != 0 && (playbackState == null || playbackState.mediaError() != state.mediaError())) SpiderDebug.log(TAG, "media error=%d", state.mediaError());
         playbackState = state;
         reportPlaying(state.playing());
-        if (changed && listener != null && canObservePlayback(load, page)) listener.onStateChanged(this, state);
+        if (changed && listener != null) listener.onStateChanged(this, state);
     }
 
     private void reportPlaying(boolean isPlaying) {
@@ -743,20 +725,6 @@ public final class BrowserWebView extends WebView {
         }
 
         @Override
-        public void onPageCommitVisible(WebView view, String url) {
-            if (BLANK.equals(url) || !isCurrentPlaybackPage(view, url) || challengeVisible) return;
-            int load = loadGeneration;
-            int page = pageGeneration;
-            evaluateJavascript(WebViewCloudflare.CHECK_SCRIPT, value -> onPlaybackPageChecked(url, load, page, value));
-        }
-
-        private void onPlaybackPageChecked(String url, int load, int page, String value) {
-            if (!isCurrentPage(load, page, url) || challengeVisible) return;
-            if ("true".equalsIgnoreCase(value)) showChallenge();
-            else requestTargetScan();
-        }
-
-        @Override
         public void onPageFinished(WebView view, String url) {
             if (BLANK.equals(url)) return;
             if (isPlayback() && !isCurrentPlaybackPage(view, url)) return;
@@ -784,7 +752,9 @@ public final class BrowserWebView extends WebView {
             WebViewRules.apply(BrowserWebView.this, Uri.parse(url), clickScript, () -> isCurrentPage(load, page, url));
             if (!isPlayback()) return;
             setAlpha(1f);
-            requestTargetScan();
+            if (playbackPaused) return;
+            removeCallbacks(targetTask);
+            post(targetTask);
         }
     }
 

@@ -25,7 +25,6 @@ abstract class PrepareRuntimeIconTask extends DefaultTask {
     void prepareIcon() {
         def directory = resourceDirectory.get().asFile.toPath().resolve('drawable')
         Files.createDirectories(directory)
-        def icon = iconFile.get().asFile
-        Files.copy(icon.toPath(), directory.resolve(icon.name), StandardCopyOption.REPLACE_EXISTING)
+        Files.copy(iconFile.get().asFile.toPath(), directory.resolve(iconFile.get().asFile.name), StandardCopyOption.REPLACE_EXISTING)
     }
 }

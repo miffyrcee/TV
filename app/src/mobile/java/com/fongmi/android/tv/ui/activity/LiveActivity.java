@@ -17,7 +17,7 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
-import com.fongmi.android.tv.ui.custom.PlayerSeekView;
+import androidx.media3.ui.PlayerSeekView;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
@@ -57,6 +57,7 @@ import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.adapter.ChannelAdapter;
 import com.fongmi.android.tv.ui.adapter.EpgDataAdapter;
 import com.fongmi.android.tv.ui.adapter.GroupAdapter;
+import com.fongmi.android.tv.ui.custom.PinchScale;
 import com.fongmi.android.tv.ui.custom.PinchScaleFeedback;
 import com.fongmi.android.tv.ui.custom.TouchInput;
 import com.fongmi.android.tv.ui.dialog.CastDialog;
@@ -64,6 +65,8 @@ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.InfoDialog;
 import com.fongmi.android.tv.ui.dialog.LiveDialog;
 import com.fongmi.android.tv.ui.dialog.PassDialog;
+import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
+import com.fongmi.android.tv.ui.dialog.DecoderSettingDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
 import com.fongmi.android.tv.ui.dialog.TrackDialog;
 import com.fongmi.android.tv.utils.Biometric;
@@ -200,6 +203,8 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         mBinding.control.action.invert.setOnClickListener(view -> onInvert());
         mBinding.control.action.across.setOnClickListener(view -> onAcross());
         mBinding.control.action.change.setOnClickListener(view -> onChange());
+        mBinding.control.action.player.setOnClickListener(view -> onPlayer());
+        mBinding.control.action.decoder.setOnClickListener(view -> onDecoder());
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.getRoot().setOnTouchListener(this::onActionTouch);
         mBinding.video.setOnTouchListener((view, event) -> mInput.onTouchEvent(event));
@@ -216,6 +221,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     private void setVideoView() {
         setScale(LiveSetting.getScale());
+        PlayerEngineDialog.setText(mBinding.control.action.player);
         mBinding.control.action.invert.setSelected(LiveSetting.isInvert());
         mBinding.control.action.across.setSelected(LiveSetting.isAcross());
         mBinding.control.action.change.setSelected(LiveSetting.isChange());
@@ -394,7 +400,8 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     private void onScale() {
-        setScale((LiveSetting.getScale() + 1) % ResUtil.getStringArray(R.array.select_scale).length);
+        if (mInput.isScaled()) mInput.resetScale();
+        else setScale((LiveSetting.getScale() + 1) % ResUtil.getStringArray(R.array.select_scale).length);
         setR1Callback();
     }
 
@@ -430,6 +437,16 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         setR1Callback();
         LiveSetting.putChange(!LiveSetting.isChange());
         mBinding.control.action.change.setSelected(LiveSetting.isChange());
+    }
+
+    private void onPlayer() {
+        PlayerEngineDialog.show(this);
+        hideControl();
+    }
+
+    private void onDecoder() {
+        DecoderSettingDialog.create().show(this);
+        hideControl();
     }
 
     private boolean onActionTouch(View v, MotionEvent e) {
@@ -697,20 +714,17 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void preparePlaybackForRefresh() {
-        mInput.cancelSeek();
         player().prepareForReplacement();
     }
 
     @Override
     public void stopPlaybackForRefresh() {
-        mInput.cancelSeek();
         stopWebPlayback();
         stopPlayer();
     }
 
     @Override
     public void startPlayback(Result result, long position, MediaMetadata metadata) {
-        mInput.cancelSeek();
         mPlaybackKey = result.getRealUrl();
         if (startWebPlayback(result)) return;
         startPlayer(mPlaybackKey, result, false, getHome().getTimeout(), position, metadata);
@@ -897,15 +911,10 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
                 player().reset();
                 break;
             case Player.STATE_ENDED:
-                if (isWebPlaybackActive()) onPlaybackEnded();
+                mLive.playbackEnded();
                 updatePlayControl(false);
                 break;
         }
-    }
-
-    @Override
-    protected void onPlaybackEnded() {
-        mLive.playbackEnded();
     }
 
     @Override
@@ -1007,7 +1016,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     protected void onWebPlaybackChanged(boolean active) {
-        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video);
+        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video);
         if (!active) {
             setPlaybackMode();
             setTrackVisible();
@@ -1096,6 +1105,22 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     @Override
+    public boolean isScaleEnabled() {
+        return !isInPictureInPictureMode();
+    }
+
+    @Override
+    public void onPinchScale(PinchScale.Axis axis, float scaleX, float scaleY) {
+        if (!mScaleFeedback.isActive()) PlaybackAction.hideSpeedHint(mBinding.widget.message);
+        mScaleFeedback.show(axis, scaleX, scaleY);
+    }
+
+    @Override
+    public void onPinchScaleEnd() {
+        mScaleFeedback.hide();
+    }
+
+    @Override
     public void onFlingUp() {
         if (LiveSetting.isInvert()) nextChannel();
         else prevChannel();
@@ -1109,7 +1134,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onSeeking(long time) {
-        if (!canSeekPlayback()) return;
+        if (!player().canSeek()) return;
         mBinding.widget.statusIcon.setImageResource(time > 0 ? R.drawable.ic_widget_forward : R.drawable.ic_widget_rewind);
         setSeekPreviewTime(mBinding.widget.time, time);
         mBinding.widget.seek.setVisibility(View.VISIBLE);
@@ -1118,12 +1143,8 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onSeekEnd(long time) {
-        if (!canSeekPlayback()) return;
+        if (!player().canSeek()) return;
         seekTo(time);
-    }
-
-    private boolean canSeekPlayback() {
-        return isWebPlaybackActive() ? canTrackActivePlaybackProgress() : isPlaybackCurrent() && player().canSeek();
     }
 
     @Override

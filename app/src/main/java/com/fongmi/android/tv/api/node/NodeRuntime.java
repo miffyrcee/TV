@@ -12,6 +12,7 @@ import com.fongmi.android.tv.utils.Notify;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.runtime.NodeRuntimeApi;
 import com.github.catvod.utils.Json;
+import com.github.catvod.utils.RuntimeModule;
 import com.github.catvod.utils.Task;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -47,30 +48,13 @@ public final class NodeRuntime implements NodeRuntimeApi.Callback {
     }
 
     public synchronized NodeRuntimeApi.Client client() {
-        // Node.js 运行时已内置进宿主（:nodejs 模块），直接用工程内的 RuntimeEntry，不再走外部模块
-        if (client == null) client = new com.fongmi.nodejs.RuntimeEntry().create(App.get(), this);
+        if (client == null) client = RuntimeModule.NODEJS.entry(NodeRuntimeApi.class).create(App.get(), this);
         return client;
     }
 
     public NodeRuntimeApi.LoadedConfig loadConfig(String source) throws Exception {
         playback.clear();
-        return client().loadConfig(source, false);
-    }
-
-    /** force=true：强制联网检查猫源更新（md5 变了才下载）。 */
-    public NodeRuntimeApi.LoadedConfig loadConfig(String source, boolean force) throws Exception {
-        playback.clear();
-        return client().loadConfig(source, force);
-    }
-
-    /** 最近一次 loadConfig 是否换上了新下载的 bundle。 */
-    public boolean lastUpdated() {
-        return client != null && client.lastLoadUpdated();
-    }
-
-    /** 最近一次强制更新失败的原因（空串=没失败；失败时旧缓存继续用）。 */
-    public String lastUpdateError() {
-        return client == null ? "" : client.lastUpdateError();
+        return client().loadConfig(source);
     }
 
     public void cancelLoad() {
@@ -117,7 +101,8 @@ public final class NodeRuntime implements NodeRuntimeApi.Callback {
             return switch (action) {
                 case "toast" -> onToast(options);
                 case "getPlayInfo" -> playback.getPlayInfo();
-                case "danmuPush", "clearDanmu" -> FAILURE_RESPONSE;
+                case "danmuPush" -> playback.pushDanmaku(Json.safeString(options, "url")) ? SUCCESS_RESPONSE : FAILURE_RESPONSE;
+                case "clearDanmu" -> playback.clearDanmaku() ? SUCCESS_RESPONSE : FAILURE_RESPONSE;
                 case "openWeb", "openInternalWebview" -> WebActivity.openWeb(options.toString()) ? SUCCESS_RESPONSE : FAILURE_RESPONSE;
                 case "getCookie" -> cookie(options);
                 case "setCookie" -> WebViewCookies.set(Json.safeString(options, "url"), Json.safeString(options, "cookie")) ? SUCCESS_RESPONSE : FAILURE_RESPONSE;

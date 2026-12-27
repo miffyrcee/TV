@@ -68,16 +68,6 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
     }
 
     @Override
-    public void resolveContent(VodPlayRequest request, Result result) {
-        requestTasks.execute(
-                TaskType.PLAYBACK,
-                Constant.TIMEOUT_VOD,
-                () -> new PlaybackResult<>(request, SiteApi.resolvePlayerContent(request.getKey(), request.getId(), result)),
-                playback::postValue,
-                error -> playback.postValue(new PlaybackResult<>(request, handleError(error))));
-    }
-
-    @Override
     public void preloadContent(VodPlayRequest request) {
         loadPlayback(request, TaskType.PRELOAD, preload);
     }
@@ -104,7 +94,7 @@ public class VideoViewModel extends SiteViewModel implements VodDataSource {
 
     private PlaybackResult<VodPlayRequest> getPlaybackResult(VodPlayRequest request, TaskType type) throws Exception {
         Result result = type == TaskType.PRELOAD
-                ? SiteApi.preloadContent(request.getKey(), request.getFlag(), request.getId(), request.isBuiltin(), request.getQualityPosition())
+                ? SiteApi.preloadContent(request.getKey(), request.getFlag(), request.getId(), request.isBuiltin())
                 : SiteApi.playerContent(request.getKey(), request.getFlag(), request.getId(), request.isBuiltin(), request.getQualityPosition());
         return new PlaybackResult<>(request, result);
     }

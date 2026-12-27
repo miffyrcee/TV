@@ -48,20 +48,6 @@
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
-    <!-- 站点的具体分类：默认在「点播/直播」行下面；首页向下翻动时置顶显示 -->
-    <androidx.leanback.widget.HorizontalGridView
-        android:id="@+id/category"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:clipChildren="false"
-        android:clipToPadding="false"
-        android:paddingStart="24dp"
-        android:paddingEnd="24dp"
-        android:visibility="gone"
-        app:focusOutEnd="false"
-        app:focusOutFront="false"
-        tools:visibility="visible" />
-
     <com.fongmi.android.tv.ui.custom.ProgressLayout
         android:id="@+id/progressLayout"
         android:layout_width="match_parent"

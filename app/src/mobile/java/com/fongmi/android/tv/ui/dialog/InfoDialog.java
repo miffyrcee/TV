@@ -2,7 +2,6 @@ package com.fongmi.android.tv.ui.dialog;
 
 import static com.github.catvod.utils.Util.substring;
 
-import android.net.Uri;
 import android.text.TextUtils;
 import android.view.View;
 
@@ -26,15 +25,10 @@ public class InfoDialog extends BaseAlertDialog {
 
     public static InfoDialog create(PlayerManager player) {
         InfoDialog dialog = new InfoDialog();
+        String url = player.getUrl();
         dialog.title = player.getMediaTitle();
-        String videoId = player.getYouTubeVideoId();
-        if (TextUtils.isEmpty(videoId)) {
-            String url = player.getUrl();
-            dialog.url = TextUtils.isEmpty(url) ? "" : url;
-            dialog.headers.putAll(player.getHeaders());
-        } else {
-            dialog.url = new Uri.Builder().scheme("https").authority("youtu.be").appendPath(videoId).build().toString();
-        }
+        dialog.headers.putAll(player.getHeaders());
+        dialog.url = TextUtils.isEmpty(url) ? "" : url;
         return dialog;
     }
 
@@ -58,7 +52,7 @@ public class InfoDialog extends BaseAlertDialog {
         binding.title.setText(title);
         binding.url.setText(url = buildUrl());
         binding.header.setText(header = buildHeader());
-        binding.title.setSingleLine(!TextUtils.isEmpty(url) && title.contains(url));
+        binding.title.setSingleLine(title.contains(url));
         binding.url.setVisibility(TextUtils.isEmpty(url) ? View.GONE : View.VISIBLE);
         binding.header.setVisibility(TextUtils.isEmpty(header) ? View.GONE : View.VISIBLE);
     }

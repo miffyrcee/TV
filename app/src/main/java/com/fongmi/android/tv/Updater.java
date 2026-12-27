@@ -1,6 +1,9 @@
 package com.fongmi.android.tv;
 
 import android.os.CancellationSignal;
+import android.os.Process;
+import android.text.format.DateUtils;
+import android.text.format.Formatter;
 import android.view.View;
 
 import androidx.fragment.app.FragmentActivity;
@@ -18,7 +21,6 @@ import com.fongmi.android.tv.utils.RuntimeInstaller;
 import com.fongmi.android.tv.utils.UpdatePackage;
 import com.github.catvod.net.Download;
 import com.github.catvod.net.OkHttp;
-import com.github.catvod.utils.PackageAbi;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Prefers;
 import com.github.catvod.utils.RuntimeModule;
@@ -31,6 +33,7 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
@@ -62,10 +65,6 @@ public class Updater {
     }
 
     public void start(FragmentActivity activity, boolean force) {
-        return;
-    }
-
-    private void startDisabled(FragmentActivity activity, boolean force) {
         if (!force && !modulesChecked) {
             modulesChecked = true;
             Task.execute(this::checkModules);
@@ -137,7 +136,7 @@ public class Updater {
 
     private void checkRelease() {
         try {
-            String abi = PackageAbi.get().replace('-', '_');
+            String abi = Process.is64Bit() ? "arm64_v8a" : "armeabi_v7a";
             String filename = BuildConfig.FLAVOR + "-" + abi + ".apk";
             JSONObject release = Github.getUpdate(new JSONArray(OkHttp.string(Github.getReleases())), BuildConfig.VERSION_NAME, filename);
             if (release == null) {
@@ -177,7 +176,7 @@ public class Updater {
                 update.verifyApk(App.get(), file);
                 return file;
             } catch (IOException e) {
-                Path.deleteIfExists(file);
+                Files.deleteIfExists(file.toPath());
                 return null;
             }
         }
@@ -234,6 +233,12 @@ public class Updater {
 
     public boolean isPaused() {
         return paused;
+    }
+
+    public static String transferText(long total, long downloaded, long speed) {
+        if (speed <= 0 || total <= downloaded) return "";
+        long remaining = total - downloaded;
+        return ResUtil.getString(R.string.transfer_detail, Formatter.formatFileSize(App.get(), speed), DateUtils.formatElapsedTime(remaining / speed + (remaining % speed == 0 ? 0 : 1)));
     }
 
     public void paused() {

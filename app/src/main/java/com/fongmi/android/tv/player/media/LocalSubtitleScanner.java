@@ -3,17 +3,19 @@ package com.fongmi.android.tv.player.media;
 import android.net.Uri;
 
 import com.fongmi.android.tv.bean.Sub;
-import com.fongmi.android.tv.utils.FileChooser;
-import com.fongmi.android.tv.utils.SubtitleFile;
-import com.github.catvod.utils.UriUtil;
+import com.fongmi.android.tv.player.track.TrackUtil;
 
 import java.io.File;
-import java.util.ArrayList;
+import java.net.URI;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public final class LocalSubtitleScanner {
+
+    private static final Set<String> EXTENSIONS = Set.of("ass", "srt", "ssa", "vtt");
 
     private LocalSubtitleScanner() {
     }
@@ -23,7 +25,7 @@ public final class LocalSubtitleScanner {
     }
 
     static List<File> findFiles(String url) {
-        File video = FileChooser.getLocalFile(UriUtil.uri(url));
+        File video = getLocalFile(url);
         return video == null ? List.of() : findFiles(video);
     }
 
@@ -31,29 +33,45 @@ public final class LocalSubtitleScanner {
         File parent = video.isFile() ? video.getParentFile() : null;
         File[] files = parent == null ? null : parent.listFiles();
         if (files == null) return List.of();
-        String basename = getBasename(video);
-        String target = basename.toLowerCase(Locale.ROOT);
-        String prefix = target + ".";
-        List<File> matching = new ArrayList<>();
-        List<File> others = new ArrayList<>();
-        for (File file : files) {
-            if (!file.isFile() || !SubtitleFile.isSubtitle(file.getName())) continue;
-            String name = getBasename(file).toLowerCase(Locale.ROOT);
-            if (name.equals(target) || name.startsWith(prefix)) matching.add(file);
-            else others.add(file);
-        }
-        Comparator<File> order = Comparator.comparing((File file) -> !getBasename(file).equalsIgnoreCase(basename)).thenComparing(File::getName, String.CASE_INSENSITIVE_ORDER);
-        return (matching.isEmpty() ? others : matching).stream().sorted(order).toList();
+        String videoName = removeExtension(video.getName());
+        List<File> subtitles = Arrays.stream(files).filter(File::isFile).filter(LocalSubtitleScanner::isSubtitle).toList();
+        List<File> matching = subtitles.stream().filter(file -> matches(videoName, file.getName())).toList();
+        List<File> selected = matching.isEmpty() ? subtitles : matching;
+        return selected.stream().sorted(Comparator.comparingInt((File file) -> removeExtension(file.getName()).equalsIgnoreCase(videoName) ? 0 : 1).thenComparing(File::getName, String.CASE_INSENSITIVE_ORDER)).toList();
     }
 
-    private static String getBasename(File file) {
-        String name = file.getName();
+    private static File getLocalFile(String url) {
+        try {
+            URI uri = URI.create(url);
+            if (uri.getScheme() == null) return new File(url);
+            return "file".equalsIgnoreCase(uri.getScheme()) ? new File(uri) : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static boolean isSubtitle(File file) {
+        return EXTENSIONS.contains(getExtension(file.getName()));
+    }
+
+    private static boolean matches(String videoName, String subtitleName) {
+        String video = videoName.toLowerCase(Locale.ROOT);
+        String subtitle = removeExtension(subtitleName).toLowerCase(Locale.ROOT);
+        return subtitle.equals(video) || subtitle.startsWith(video + ".");
+    }
+
+    private static String getExtension(String name) {
         int index = name.lastIndexOf('.');
-        return index == -1 ? name : name.substring(0, index);
+        return index < 0 ? "" : name.substring(index + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private static String removeExtension(String name) {
+        int index = name.lastIndexOf('.');
+        return index < 0 ? name : name.substring(0, index);
     }
 
     private static Sub toSub(File file) {
-        String name = getBasename(file);
-        return Sub.from(name, Uri.fromFile(file).toString(), "", SubtitleFile.getMimeType(file.getName()));
+        String name = removeExtension(file.getName());
+        return Sub.from(name, Uri.fromFile(file).toString(), "", TrackUtil.getSubtitleMimeType(file.getName()));
     }
 }

@@ -3,7 +3,6 @@ package com.fongmi.android.tv.server.process;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
-import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
@@ -20,7 +19,6 @@ import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
-import com.fongmi.android.tv.utils.SubtitleFile;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
 
@@ -45,9 +43,6 @@ public class Action implements Process {
         Map<String, String> params = session.getParms();
         String param = params.get("do");
         if ("sync".equals(param)) return onSync(params);
-        if ("refresh".equals(param)) return onRefresh(params);
-        // 弹幕接口推送要同步回执：非法地址返回 400，网页端才能提示失败而不是「已推送」
-        if ("danmaku_api".equals(param)) return onDanmakuApi(params);
         if (!TextUtils.isEmpty(param)) doJob(param, params);
         return Nano.ok();
     }
@@ -59,7 +54,9 @@ public class Action implements Process {
             case "cast" -> onCast(params);
             case "search" -> onSearch(params);
             case "setting" -> onSetting(params);
+            case "refresh" -> onRefresh(params);
             case "control" -> onControl(params);
+            case "danmaku" -> onDanmaku(params);
         }
     }
 
@@ -67,7 +64,7 @@ public class Action implements Process {
         String path = params.get("path");
         if (TextUtils.isEmpty(path)) return;
         if (path.endsWith(".apk")) FileUtil.openFile(Path.local(path));
-        else if (SubtitleFile.isSubtitle(path)) RefreshEvent.subtitle(path);
+        else if (path.endsWith(".srt") || path.endsWith(".ssa") || path.endsWith(".ass")) RefreshEvent.subtitle(path);
         else ServerEvent.setting(path);
     }
 
@@ -83,23 +80,6 @@ public class Action implements Process {
         ServerEvent.search(word);
     }
 
-    /** 手机网页「弹幕接口推送」：把填的地址直接写进电视端弹幕搜索接口列表（去重）。 */
-    private Response onDanmakuApi(Map<String, String> params) {
-        String url = params.get("url");
-        if (TextUtils.isEmpty(url)) return Nano.error(Response.Status.BAD_REQUEST, "Missing danmaku API URL");
-        String value = url.trim();
-        if (!value.startsWith("http://") && !value.startsWith("https://")) return Nano.error(Response.Status.BAD_REQUEST, "Danmaku API URL must start with http(s)://");
-        for (com.fongmi.android.tv.setting.DanmakuSetting.ApiItem item : com.fongmi.android.tv.setting.DanmakuSetting.getApiList()) {
-            if (value.equals(item.url)) {
-                App.post(() -> Notify.show(R.string.danmaku_api_pushed));
-                return Nano.ok("DUPLICATE");
-            }
-        }
-        com.fongmi.android.tv.setting.DanmakuSetting.addApi("", value);
-        App.post(() -> Notify.show(R.string.danmaku_api_pushed));
-        return Nano.ok("OK");
-    }
-
     private void onSetting(Map<String, String> params) {
         String text = params.get("text");
         String name = params.get("name");
@@ -107,22 +87,18 @@ public class Action implements Process {
         ServerEvent.setting(text, name);
     }
 
-    private Response onRefresh(Map<String, String> params) {
+    private void onRefresh(Map<String, String> params) {
         String type = params.get("type");
         String path = params.get("path");
-        if (TextUtils.isEmpty(type)) return Nano.ok();
+        if (TextUtils.isEmpty(type)) return;
         switch (type) {
-            case "home" -> {
-                RefreshEvent.homeContent(params.get("siteKey"));
-                return Nano.ok("home");
-            }
             case "live" -> RefreshEvent.live();
             case "detail" -> RefreshEvent.detail();
             case "player" -> RefreshEvent.player();
             case "category" -> RefreshEvent.category();
+            case "danmaku" -> RefreshEvent.danmaku(path);
             case "subtitle" -> RefreshEvent.subtitle(path);
         }
-        return Nano.ok();
     }
 
     private void onControl(Map<String, String> params) {
@@ -138,6 +114,13 @@ public class Action implements Process {
             case "repeat" -> App.post(service::dispatchRepeat);
             case "replay" -> App.post(service::dispatchReplay);
         }
+    }
+
+    private void onDanmaku(Map<String, String> params) {
+        String text = params.get("text");
+        PlaybackService service = Server.get().getService();
+        if (service == null || TextUtils.isEmpty(text)) return;
+        App.post(() -> service.player().sendDanmaku(text));
     }
 
     private void onCast(Map<String, String> params) {

@@ -64,14 +64,12 @@ class VodFallbackPolicy {
     }
 
     private boolean fallbackToNextLine() {
-        for (int position = state.getFlagPosition() + 1; position < state.getFlags().size(); position++) {
-            Flag flag = state.getFlags().get(position);
-            if (flag.isBlockedByMissingNewPipe()) continue;
-            host.showSwitchLine(flag);
-            controller.selectFlag(flag);
-            return true;
-        }
-        return false;
+        int position = state.getFlagPosition() + 1;
+        if (position >= state.getFlags().size()) return false;
+        Flag flag = state.getFlags().get(position);
+        host.showSwitchLine(flag);
+        controller.selectFlag(flag);
+        return true;
     }
 
     private void fallbackToNextSource(boolean force) {

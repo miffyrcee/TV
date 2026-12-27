@@ -12,7 +12,6 @@ import com.google.common.util.concurrent.MoreExecutors;
 import com.google.common.util.concurrent.SettableFuture;
 
 import java.util.concurrent.Callable;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
@@ -39,27 +38,11 @@ public class Task {
         return scheduler;
     }
 
-    public static <T> CompletableFuture<T> failedFuture(Throwable error) {
-        CompletableFuture<T> result = new CompletableFuture<>();
-        result.completeExceptionally(error);
-        return result;
-    }
-
     public static Future<?> submit(Runnable task) {
         return executor.submit(task);
     }
 
     public static <T> ListenableFuture<T> submit(Callable<T> callable, long timeoutMillis) {
-        return submit(executor, callable, timeoutMillis);
-    }
-
-    public static <T> ListenableFuture<T> submitLarge(Callable<T> callable, long timeoutMillis) {
-        if (timeoutMillis < 0) throw new IllegalArgumentException("Timeout must be nonnegative");
-        ListenableFuture<T> task = submit(largeExecutor, callable, 0);
-        return timeoutMillis == 0 ? task : Futures.withTimeout(task, timeoutMillis, TimeUnit.MILLISECONDS, scheduler);
-    }
-
-    private static <T> ListenableFuture<T> submit(ListeningExecutorService executor, Callable<T> callable, long timeoutMillis) {
         SettableFuture<T> result = SettableFuture.create();
         CallTimeout timeout = new CallTimeout(timeoutMillis);
         ListenableFutureTask<T> task = ListenableFutureTask.create(() -> {

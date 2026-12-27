@@ -56,6 +56,7 @@ public class LiveApi {
         result.setTimeshift(null);
         result.setUrl(item.getCatchup().format(result.getRealUrl(), data));
         BaseLoader.get().requireProxy(result.getRealUrl());
+        if (item.isRtsp()) result.getHeader().put("rtsp_range", data.getRange());
         item.applyAuth(result);
         return result;
     }

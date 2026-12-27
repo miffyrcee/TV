@@ -1,132 +1,179 @@
 package com.fongmi.android.tv.ui.dialog;
 
-import android.app.Dialog;
+import static android.view.View.GONE;
+import static android.view.View.VISIBLE;
+
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.fragment.app.FragmentManager;
+import androidx.media3.common.MediaMetadata;
+import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.DanmakuApi;
 import com.fongmi.android.tv.bean.Danmaku;
-import com.fongmi.android.tv.danmaku.DanmakuApi;
 import com.fongmi.android.tv.databinding.DialogDanmakuSearchBinding;
+import com.fongmi.android.tv.impl.DanmakuListener;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.adapter.DanmakuAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.fongmi.android.tv.utils.KeyUtil;
+import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Util;
 
 import java.util.List;
 
-/** 搜索弹幕：按片名/集数查弹幕来源，点一条就加载。 */
-public class DanmakuSearchDialog extends DialogFragment implements DanmakuAdapter.OnClickListener {
+public final class DanmakuSearchDialog extends BaseBottomSheetDialog implements DanmakuAdapter.OnClickListener, DanmakuListener {
 
-    public interface Listener {
-
-        void onDanmakuPicked(Danmaku item);
-    }
-
+    private final DanmakuAdapter adapter;
     private DialogDanmakuSearchBinding binding;
-    private DanmakuAdapter adapter;
-    private Listener listener;
     private PlayerManager player;
+    private boolean keywordInitialized;
 
-    public static DanmakuSearchDialog create(PlayerManager player, Listener listener) {
-        DanmakuSearchDialog dialog = new DanmakuSearchDialog();
-        dialog.player = player;
-        dialog.listener = listener;
-        return dialog;
+    public DanmakuSearchDialog() {
+        this.adapter = new DanmakuAdapter(this);
     }
 
-    public void show(Fragment fragment) {
-        show(fragment.getChildFragmentManager(), "danmaku_search");
+    public static DanmakuSearchDialog create() {
+        return new DanmakuSearchDialog();
     }
 
     public void show(FragmentActivity activity) {
-        show(activity.getSupportFragmentManager(), "danmaku_search");
+        FragmentManager manager = activity.getSupportFragmentManager();
+        if (manager.isStateSaved()) return;
+        for (Fragment fragment : manager.getFragments()) if (fragment instanceof DanmakuSearchDialog) return;
+        show(manager, null);
     }
 
-    @NonNull
     @Override
-    public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        binding = DialogDanmakuSearchBinding.inflate(LayoutInflater.from(requireActivity()));
-        adapter = new DanmakuAdapter(this);
+    public void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        keywordInitialized = savedInstanceState != null && savedInstanceState.getBoolean("keywordInitialized");
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean("keywordInitialized", keywordInitialized);
+    }
+
+    @Override
+    protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
+        return binding = DialogDanmakuSearchBinding.inflate(inflater, container, false);
+    }
+
+    @Override
+    protected void initView() {
         binding.recycler.setAdapter(adapter);
-        binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 8));
-        binding.search.setOnClickListener(view -> search());
-        binding.keyword.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                search();
-                return true;
-            }
+        binding.recycler.setItemAnimator(null);
+        binding.recycler.setHasFixedSize(false);
+        binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
+        PlaybackDialog.observe(this, this::bindPlayer);
+    }
+
+    private void bindPlayer(PlayerManager player) {
+        if (this.player != null && player == null) {
+            DanmakuApi.cancel();
+            showResults(adapter.getItemCount() == 0);
+        }
+        this.player = player;
+        if (player == null || keywordInitialized) return;
+        binding.keyword.setText(getTitle());
+        binding.keyword.setSelection(binding.keyword.length());
+        keywordInitialized = true;
+        Util.showKeyboard(binding.keyword);
+    }
+
+    @Override
+    protected void initEvent() {
+        binding.setting.setOnClickListener(this::onSetting);
+        binding.keyword.setOnEditorActionListener((textView, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH && !getKeyword().isEmpty()) search();
+            return true;
+        });
+        binding.keyword.setOnKeyListener((view, keyCode, event) -> {
+            if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && binding.recycler.getVisibility() == VISIBLE) return binding.recycler.requestFocus();
             return false;
         });
-        prefill();
-        return new GlassAlertBuilder(requireActivity())
-                .setView(binding.getRoot())
-                .create();
-    }
-
-    private void prefill() {
-        if (player == null) return;
-        String title = player.getMediaTitle();
-        String subtitle = "";
-        if (player.getMetadata() != null && player.getMetadata().subtitle != null) subtitle = player.getMetadata().subtitle.toString();
-        if (!TextUtils.isEmpty(title)) binding.keyword.setText(title);
-        if (!TextUtils.isEmpty(subtitle)) binding.episode.setText(subtitle);
-    }
-
-    private void search() {
-        String name = binding.keyword.getText() == null ? "" : binding.keyword.getText().toString().trim();
-        String episode = binding.episode.getText() == null ? "" : binding.episode.getText().toString().trim();
-        if (TextUtils.isEmpty(name)) return;
-        hideKeyboard();
-        binding.progress.setVisibility(View.VISIBLE);
-        binding.recycler.setVisibility(View.GONE);
-        new Thread(() -> {
-            try {
-                List<Danmaku> items = DanmakuApi.search(name, episode);
-                // 用 App.post 而不是 requireActivity()：搜索期间对话框/Activity 可能已经关闭（切剧集、
-                // 退出页面），后台线程里调 requireActivity 会抛 IllegalStateException 直接崩进程。
-                com.fongmi.android.tv.App.post(() -> {
-                    if (binding == null || adapter == null) return;
-                    binding.progress.setVisibility(View.GONE);
-                    adapter.clear();
-                    adapter.addAll(items);
-                    binding.recycler.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
-                    if (items.isEmpty()) com.fongmi.android.tv.utils.Notify.show(R.string.danmaku_search_empty);
-                });
-            } catch (Exception e) {
-                com.fongmi.android.tv.App.post(() -> {
-                    if (binding == null) return;
-                    binding.progress.setVisibility(View.GONE);
-                    com.fongmi.android.tv.utils.Notify.show(e.getMessage() == null ? e.toString() : e.getMessage());
-                });
-            }
-        }).start();
-    }
-
-    private void hideKeyboard() {
-        InputMethodManager manager = (InputMethodManager) requireActivity().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
-        if (manager != null && getView() != null) manager.hideSoftInputFromWindow(getView().getWindowToken(), 0);
     }
 
     @Override
     public void onItemClick(Danmaku item) {
-        if (listener != null) listener.onDanmakuPicked(item);
+        if (!PlaybackDialog.isCurrentPlayer(this, player)) return;
+        player.setDanmaku(item);
         dismiss();
+    }
+
+    private CharSequence getTitle() {
+        MediaMetadata metadata = player.getMetadata();
+        return metadata == null || TextUtils.isEmpty(metadata.title) ? "" : metadata.title;
+    }
+
+    private String getEpisode() {
+        MediaMetadata metadata = player.getMetadata();
+        return metadata == null || TextUtils.isEmpty(metadata.artist) ? "" : metadata.artist.toString().trim();
+    }
+
+    private String getKeyword() {
+        return binding.keyword.getText().toString().trim();
+    }
+
+    private void onSetting(View view) {
+        DanmakuApiDialog.show(this);
+    }
+
+    private void showProgress() {
+        binding.recycler.setVisibility(GONE);
+        binding.progress.setVisibility(VISIBLE);
+    }
+
+    private void showResults(boolean empty) {
+        binding.progress.setVisibility(GONE);
+        binding.recycler.setVisibility(empty ? GONE : VISIBLE);
+        if (!empty) binding.recycler.requestFocus();
+    }
+
+    private void search() {
+        if (!PlaybackDialog.isCurrentPlayer(this, player)) return;
+        showProgress();
+        adapter.clear();
+        Util.hideKeyboard(binding.keyword);
+        DanmakuApi.search(getKeyword(), getEpisode(), this::onSuccess, this::onError);
+    }
+
+    @Override
+    public void setDanmakuApi(String url) {
+        DanmakuSetting.putApiUrl(url);
+        if (!getKeyword().isEmpty() && !TextUtils.isEmpty(DanmakuSetting.getEffectiveApiUrl())) search();
+    }
+
+    private void onSuccess(List<Danmaku> items) {
+        adapter.addAll(items);
+        showResults(items.isEmpty());
+        if (items.isEmpty()) Notify.show(R.string.error_empty);
+    }
+
+    private void onError(Exception e) {
+        showResults(true);
+        Notify.show(TextUtils.isEmpty(e.getMessage()) ? ResUtil.getString(R.string.error_empty) : e.getMessage());
     }
 
     @Override
     public void onDestroyView() {
-        super.onDestroyView();
         binding = null;
+        player = null;
+        DanmakuApi.cancel();
+        super.onDestroyView();
     }
 }

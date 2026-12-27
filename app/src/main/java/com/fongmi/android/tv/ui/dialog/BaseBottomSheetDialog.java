@@ -1,7 +1,6 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Dialog;
-import android.os.Build;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -18,12 +17,10 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.viewbinding.ViewBinding;
 
-import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
-import com.google.android.material.sidesheet.SideSheetDialog;
 
 public abstract class BaseBottomSheetDialog extends BottomSheetDialogFragment {
 
@@ -33,24 +30,17 @@ public abstract class BaseBottomSheetDialog extends BottomSheetDialogFragment {
             onBackInvoked();
         }
     };
-    private DialogHostLayout hostLayout;
-    private View insetContent;
-    private int keyboardHeight;
-    private boolean usesFullscreenInsets;
 
     protected abstract ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container);
 
     @NonNull
     @Override
     public Dialog onCreateDialog(Bundle savedInstanceState) {
-        if (usesSideSheet()) return BaseSideSheetDialog.createDialog(this);
-        boolean fullscreen = Util.isFullscreen(getActivity());
-        usesFullscreenInsets = fullscreen && Util.isMobile() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R;
-        BottomSheetDialog dialog = usesFullscreenInsets ? new BottomSheetDialog(requireContext(), R.style.ThemeOverlay_FullscreenBottomSheetDialog) : (BottomSheetDialog) super.onCreateDialog(savedInstanceState);
+        BottomSheetDialog dialog = (BottomSheetDialog) super.onCreateDialog(savedInstanceState);
         Window window = dialog.getWindow();
         if (window == null) return dialog;
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        if (fullscreen) Util.hideSystemUI(window);
+        if (Util.isFullscreen(getActivity())) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         return dialog;
     }
 
@@ -71,19 +61,7 @@ public abstract class BaseBottomSheetDialog extends BottomSheetDialogFragment {
     @Override
     public void onStart() {
         super.onStart();
-        Dialog dialog = requireDialog();
-        if (dialog instanceof SideSheetDialog sideSheet) watchSideSheetWidth(sideSheet);
-        else setSheet((BottomSheetDialog) dialog);
-    }
-
-    @Override
-    public void onStop() {
-        if (hostLayout != null) hostLayout.stop();
-        if (insetContent != null) ViewCompat.setOnApplyWindowInsetsListener(insetContent, null);
-        hostLayout = null;
-        insetContent = null;
-        keyboardHeight = 0;
-        super.onStop();
+        setSheet((BottomSheetDialog) requireDialog());
     }
 
     protected void initView() {
@@ -99,68 +77,37 @@ public abstract class BaseBottomSheetDialog extends BottomSheetDialogFragment {
         backCallback.setEnabled(enabled);
     }
 
-    protected boolean limitsHeightToHalf() {
-        return false;
-    }
-
-    protected boolean usesSideSheet() {
-        return false;
-    }
-
-    protected boolean fillsMaxHeight() {
-        return true;
-    }
-
-    private void watchSideSheetWidth(SideSheetDialog sheet) {
-        hostLayout = new DialogHostLayout(host -> BaseSideSheetDialog.setWidth(sheet, BaseSideSheetDialog.getDefaultWidth(host)));
-        hostLayout.start(requireActivity());
+    protected int getMaxHeight() {
+        return 0;
     }
 
     private void setSheet(BottomSheetDialog dialog) {
         FrameLayout sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
         if (sheet == null) return;
-        // 透明玻璃：窗口透明 + 模糊，底部弹层换玻璃底（上面两个圆角）并做通透变换
-        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) dialog.getWindow().setBackgroundBlurRadius(com.fongmi.android.tv.utils.ResUtil.dp2px(24));
-        sheet.setBackground(com.fongmi.android.tv.ui.GlassUi.glassTopDrawable(24));
-        com.fongmi.android.tv.ui.GlassUi.enhance(sheet);
         BottomSheetBehavior<FrameLayout> behavior = BottomSheetBehavior.from(sheet);
-        if (limitsHeightToHalf()) watchSheetHeight(sheet, behavior);
-        if (usesFullscreenInsets || hostLayout != null) watchSheetInsets(sheet);
+        setHeight(sheet, behavior);
         behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
         behavior.setSkipCollapsed(true);
     }
 
-    private void watchSheetHeight(FrameLayout sheet, BottomSheetBehavior<FrameLayout> behavior) {
+    private void setHeight(FrameLayout sheet, BottomSheetBehavior<FrameLayout> behavior) {
+        int maxHeight = getMaxHeight();
+        if (maxHeight <= 0) return;
+        behavior.setMaxHeight(maxHeight);
         ViewGroup.LayoutParams params = sheet.getLayoutParams();
-        params.height = fillsMaxHeight() ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT;
+        params.height = ViewGroup.LayoutParams.MATCH_PARENT;
         sheet.setLayoutParams(params);
-        hostLayout = new DialogHostLayout(host -> applySheetHeight(sheet, behavior, host.getHeight()));
-        hostLayout.start(requireActivity());
-    }
-
-    private void watchSheetInsets(FrameLayout sheet) {
-        insetContent = requireView();
-        ViewCompat.setOnApplyWindowInsetsListener(insetContent, (view, insets) -> applySheetInsets(sheet, insets));
-        ViewCompat.requestApplyInsets(insetContent);
-    }
-
-    private WindowInsetsCompat applySheetInsets(FrameLayout sheet, WindowInsetsCompat insets) {
-        int keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-        if (usesFullscreenInsets && sheet.getPaddingBottom() != keyboard) sheet.setPaddingRelative(sheet.getPaddingStart(), sheet.getPaddingTop(), sheet.getPaddingEnd(), keyboard);
-        if (hostLayout != null) {
-            int navigation = usesFullscreenInsets ? 0 : insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
-            keyboardHeight = Math.max(0, keyboard - navigation);
-            hostLayout.update();
-        }
-        return insets;
-    }
-
-    private void applySheetHeight(FrameLayout sheet, BottomSheetBehavior<FrameLayout> behavior, int hostHeight) {
-        int height = hostHeight / 2 + keyboardHeight;
-        if (height == behavior.getMaxHeight()) return;
-        behavior.setMaxHeight(height);
-        sheet.requestLayout();
+        ViewCompat.setOnApplyWindowInsetsListener(requireView(), (view, insets) -> {
+            int keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            int navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+            int height = maxHeight + Math.max(0, keyboard - navigation);
+            if (behavior.getMaxHeight() != height) {
+                behavior.setMaxHeight(height);
+                sheet.requestLayout();
+            }
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(requireView());
     }
 
     private void setupBackDispatcher() {

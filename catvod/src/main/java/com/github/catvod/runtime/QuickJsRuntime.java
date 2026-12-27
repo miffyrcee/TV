@@ -2,7 +2,6 @@ package com.github.catvod.runtime;
 
 import com.github.catvod.crawler.Spider;
 import com.fongmi.quickjs.host.Host;
-import com.github.catvod.utils.Task;
 
 import dalvik.system.DexClassLoader;
 
@@ -13,7 +12,9 @@ public interface QuickJsRuntime extends RuntimePlugin {
     Session session();
 
     default CompletableFuture<String> evaluate(String source, String options) {
-        return Task.failedFuture(new UnsupportedOperationException("Update the QuickJS module to use js.eval"));
+        CompletableFuture<String> result = new CompletableFuture<>();
+        result.completeExceptionally(new UnsupportedOperationException("Update the QuickJS module to use js.eval"));
+        return result;
     }
 
     interface Session {

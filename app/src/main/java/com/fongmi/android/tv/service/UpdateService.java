@@ -30,6 +30,7 @@ import com.github.catvod.utils.Task;
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.concurrent.Future;
 
 public class UpdateService extends Service implements Download.Callback {
@@ -159,7 +160,7 @@ public class UpdateService extends Service implements Download.Callback {
     private boolean restartCachedDownload(File file, Exception error) {
         if (!(error instanceof IOException) || download != null || Thread.currentThread().isInterrupted()) return false;
         try {
-            Path.deleteIfExists(file);
+            Files.deleteIfExists(file.toPath());
             App.post(this::startDownload);
             return true;
         } catch (IOException cleanup) {

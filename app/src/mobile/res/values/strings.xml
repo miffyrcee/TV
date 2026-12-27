@@ -30,13 +30,14 @@
     <!-- Device -->
     <string name="device_select">Select devices</string>
     <string name="device_offline">Device is offline</string>
-    <string name="device_dlna_url_unsupported">DLNA casting requires an HTTP or HTTPS URL the receiving device can access.</string>
     <string name="device_scan">Please scan QR Code to bind</string>
 
     <!-- Control -->
     <string name="seek_seconds">%+d s</string>
     <string name="control_speed">Speed</string>
     <string name="pinch_zoom">Zoom %1$d%%</string>
+    <string name="pinch_width">Width %1$d%%</string>
+    <string name="pinch_height">Height %1$d%%</string>
     <string name="pinch_size">W %1$d%% · H %2$d%%</string>
     <string name="control_track">Track</string>
     <string name="control_other">Other</string>
@@ -77,5 +78,6 @@
     <string name="dialog_action_sync_upload">Sync mode: upload</string>
     <string name="dialog_action_sync_download">Sync mode: download</string>
 
+    <string name="subtitle_search_api_title">Assrt</string>
 
 </resources>

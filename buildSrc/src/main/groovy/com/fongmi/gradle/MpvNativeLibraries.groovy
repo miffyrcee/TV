@@ -12,28 +12,25 @@ class MpvNativeLibraries {
     private static final Set<String> SPLIT_FFMPEG = ['libavcodec.so', 'libavdevice.so', 'libavfilter.so', 'libavformat.so', 'libavutil.so', 'libswresample.so', 'libswscale.so'].toSet().asImmutable()
 
     static Map<String, String> hostLibraries(File mpvArchive, File ffmpegArchive, String abi) {
-        def cxxHash = new ZipFile(mpvArchive).withCloseable { archive ->
-            rejectSplitFfmpeg(archive, abi)
+        def hashes = [:]
+        new ZipFile(mpvArchive).withCloseable { archive ->
+            if (SPLIT_FFMPEG.any { archive.getEntry("jni/${abi}/${it}") != null }) throw new GradleException("Split FFmpeg libraries remain for ${abi}; rebuild native artifacts")
             for (def name : AbiApkPackaging.MPV_LIBRARIES) {
                 def dependencies = requireUnifiedFfmpeg(archive, name, abi)
                 if (name == 'libplayer.so' && !dependencies.contains('libmpv.so')) throw new GradleException("libplayer.so must use libmpv.so for ${abi}")
             }
             def cxx = readLibrary(archive, 'libc++_shared.so', abi)
             needed(cxx, abi)
-            return sha256(cxx)
+            hashes['libc++_shared.so'] = sha256(cxx)
         }
         new ZipFile(ffmpegArchive).withCloseable { archive ->
-            rejectSplitFfmpeg(archive, abi)
+            if (SPLIT_FFMPEG.any { archive.getEntry("jni/${abi}/${it}") != null }) throw new GradleException("Split FFmpeg libraries remain for ${abi}; rebuild native artifacts")
             requireUnifiedFfmpeg(archive, 'libffmpegJNI.so', abi)
             if (archive.getEntry("jni/${abi}/libffmpegDoviJNI.so") != null) requireUnifiedFfmpeg(archive, 'libffmpegDoviJNI.so', abi)
             def ffmpeg = readLibrary(archive, 'libffmpeg.so', abi)
             if (!Collections.disjoint(needed(ffmpeg, abi), SPLIT_FFMPEG)) throw new GradleException("libffmpeg.so depends on split FFmpeg libraries for ${abi}")
         }
-        return ['libc++_shared.so': cxxHash]
-    }
-
-    private static void rejectSplitFfmpeg(ZipFile archive, String abi) {
-        if (SPLIT_FFMPEG.any { archive.getEntry("jni/${abi}/${it}") != null }) throw new GradleException("Split FFmpeg libraries remain for ${abi}; rebuild native artifacts")
+        return hashes
     }
 
     private static Set<String> requireUnifiedFfmpeg(ZipFile archive, String name, String abi) {

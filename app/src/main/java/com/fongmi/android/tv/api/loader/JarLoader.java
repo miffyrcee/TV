@@ -1,12 +1,11 @@
 package com.fongmi.android.tv.api.loader;
 
 import android.content.Context;
-import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
-import com.fongmi.android.tv.exception.SpiderLoadException;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.crawler.Spider;
+import com.github.catvod.crawler.SpiderNull;
 import com.github.catvod.net.Download;
 import com.github.catvod.net.Net;
 import com.github.catvod.net.OkHttp;
@@ -37,30 +36,78 @@ import java.util.concurrent.ConcurrentHashMap;
 import dalvik.system.DexClassLoader;
 import dalvik.system.DexFile;
 
-public class JarLoader extends SpiderLoader {
+public class JarLoader {
 
     private final ConcurrentHashMap<String, DexClassLoader> loaders;
     private final ConcurrentHashMap<String, Method> methods;
+    private final ConcurrentHashMap<String, Spider> spiders;
     private final ConcurrentHashMap<String, Object> locks;
     private volatile String recent;
 
     public JarLoader() {
         loaders = new ConcurrentHashMap<>();
         methods = new ConcurrentHashMap<>();
+        spiders = new ConcurrentHashMap<>();
         locks = new ConcurrentHashMap<>();
     }
 
-    @Override
-    protected void clearReferences() {
+    public void clear() {
+        Throwable failure = destroySpiders();
         loaders.clear();
         methods.clear();
+        spiders.clear();
         locks.clear();
         recent = null;
+        if (failure instanceof RuntimeException error) throw error;
+        if (failure instanceof Error error) throw error;
     }
 
-    public synchronized void setRecent(String recent) {
-        checkOpen();
+    public void setRecent(String recent) {
         this.recent = recent;
+    }
+
+    private Throwable destroySpiders() {
+        Throwable failure = null;
+        for (Spider spider : spiders.values()) failure = destroy(spider, failure);
+        return failure;
+    }
+
+    private Throwable destroy(Spider spider, Throwable failure) {
+        try {
+            destroy(spider);
+        } catch (RuntimeException | Error error) {
+            if (failure == null) failure = error;
+            else if (failure != error) failure.addSuppressed(error);
+        }
+        return failure;
+    }
+
+    private void destroy(Spider spider) {
+        spider.dialog.close();
+        Throwable failure = destroySpider(spider);
+        failure = closeNetwork(spider, failure);
+        if (failure instanceof RuntimeException error) throw error;
+        if (failure instanceof Error error) throw error;
+    }
+
+    private Throwable destroySpider(Spider spider) {
+        try {
+            spider.destroy();
+            return null;
+        } catch (RuntimeException | Error error) {
+            return error;
+        }
+    }
+
+    private Throwable closeNetwork(Spider spider, Throwable failure) {
+        spider.js.close();
+        try {
+            if (spider.net != null) spider.net.close();
+        } catch (RuntimeException | Error error) {
+            if (failure == null) failure = error;
+            else if (failure != error) failure.addSuppressed(error);
+        }
+        return failure;
     }
 
     private void load(String key, File file) {
@@ -68,29 +115,21 @@ public class JarLoader extends SpiderLoader {
         if (!Path.exists(file) || !file.setReadOnly()) return;
         String cachePath = Path.jar().getAbsolutePath();
         DexClassLoader loader = new DexClassLoader(file.getAbsolutePath(), cachePath, cachePath, RuntimeModule.getSpiderClassLoader());
-        try {
-            initDex(loader);
-        } catch (Exception e) {
-            throw new SpiderLoadException(e);
-        }
-        cacheLoader(key, loader);
-    }
-
-    private synchronized void cacheLoader(String key, DexClassLoader loader) {
-        checkOpen();
+        invokeInit(loader);
         invokeProxy(key, loader);
         loaders.put(key, loader);
     }
 
-    static void initDex(DexClassLoader loader) throws Exception {
+    private void invokeInit(DexClassLoader loader) {
         try {
             Class<?> clz = loader.loadClass("com.github.catvod.spider.Init");
-            clz.getMethod("init", Context.class).invoke(null, App.get());
+            Method method = clz.getMethod("init", Context.class);
+            method.invoke(clz, App.get());
         } catch (ClassNotFoundException ignored) {
-        } catch (InvocationTargetException e) {
-            if (e.getCause() instanceof Exception error) throw error;
-            if (e.getCause() instanceof Error error) throw error;
-            throw e;
+        } catch (Throwable e) {
+            RuntimeModule.MissingException missing = RuntimeModule.MissingException.find(e);
+            if (missing != null) throw missing;
+            e.printStackTrace();
         }
     }
 
@@ -105,68 +144,70 @@ public class JarLoader extends SpiderLoader {
     }
 
     public void parseJar(String key, String jar) {
-        Object lock;
-        synchronized (this) {
-            checkOpen();
-            if (loaders.containsKey(key)) return;
-            lock = locks.computeIfAbsent(key, k -> new Object());
-        }
+        if (loaders.containsKey(key)) return;
         if (jar.startsWith("assets")) jar = UrlUtil.convert(jar);
+        Object lock = locks.computeIfAbsent(key, k -> new Object());
         synchronized (lock) {
-            checkOpen();
-            if (!loaders.containsKey(key)) loadJar(key, jar);
+            if (loaders.containsKey(key)) return;
+            String[] texts = jar.split(";md5;");
+            String md5 = texts.length > 1 ? texts[1].trim() : "";
+            if (md5.startsWith("http")) md5 = OkHttp.string(md5).trim();
+            jar = texts[0];
+            if (!md5.isEmpty() && Crypto.equals(Path.jar(jar), md5)) load(key, Path.jar(jar));
+            else if (jar.startsWith("http")) load(key, Download.create(jar, Path.jar(jar)).get());
+            else if (jar.startsWith("file")) load(key, Path.local(jar));
         }
-    }
-
-    private void loadJar(String key, String jar) {
-        String[] texts = jar.split(";md5;");
-        String md5 = texts.length > 1 ? texts[1].trim() : "";
-        if (md5.startsWith("http")) md5 = OkHttp.string(md5).trim();
-        jar = texts[0];
-        if (!md5.isEmpty() && Crypto.equals(Path.jar(jar), md5)) load(key, Path.jar(jar));
-        else if (jar.startsWith("http")) load(key, fetchJar(jar));
-        else if (jar.startsWith("file")) load(key, Path.local(jar));
-    }
-
-    /** 爬虫 jar 下载失败时重试（宝盒等源的 jar 所在 CDN 偶发超时，失败会被当成「爬虫加载失败」直接换站）。 */
-    private File fetchJar(String jar) {
-        Throwable last = null;
-        for (int i = 0; i < 3; i++) {
-            try {
-                return Download.create(jar, Path.jar(jar)).get();
-            } catch (Throwable e) {
-                last = e;
-                try {
-                    Thread.sleep(400L * (i + 1));
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-        }
-        if (last instanceof RuntimeException error) throw error;
-        throw new IllegalStateException(last == null ? "Cannot download spider JAR" : last.getMessage(), last);
     }
 
     public DexClassLoader dex(String jar) {
-        if (TextUtils.isEmpty(jar)) return null;
-        String jaKey = Crypto.md5(jar);
-        parseJar(jaKey, jar);
-        DexClassLoader loader = loaders.get(jaKey);
-        if (loader == null) throw new SpiderLoadException(new IllegalStateException("Cannot load spider JAR: " + jar));
-        return loader;
+        try {
+            String jaKey = Crypto.md5(jar);
+            parseJar(jaKey, jar);
+            return loaders.get(jaKey);
+        } catch (Throwable e) {
+            RuntimeModule.MissingException missing = RuntimeModule.MissingException.find(e);
+            if (missing != null) throw missing;
+            e.printStackTrace();
+            return null;
+        }
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
-        return load(Crypto.md5(jar) + key, App.get(), ext, () -> newSpider(key, api, jar));
+        String jaKey = Crypto.md5(jar);
+        String spKey = jaKey + key;
+        return spiders.computeIfAbsent(spKey, k -> {
+            try {
+                parseJar(jaKey, jar);
+                DexClassLoader loader = loaders.get(jaKey);
+                if (loader == null) return new SpiderNull();
+                Spider spider = (Spider) loader.loadClass("com.github.catvod.spider." + api.split("csp_")[1]).newInstance();
+                return initSpider(spider, key, ext);
+            } catch (Throwable e) {
+                RuntimeModule.MissingException missing = RuntimeModule.MissingException.find(e);
+                if (missing != null) throw missing;
+                e.printStackTrace();
+                return new SpiderNull();
+            }
+        });
     }
 
-    Spider newSpider(String key, String api, String jar) throws Exception {
-        String jaKey = Crypto.md5(jar);
-        parseJar(jaKey, jar);
-        DexClassLoader loader = loaders.get(jaKey);
-        if (loader == null) throw new IllegalStateException("Cannot load spider JAR: " + jar);
-        return newSpider(key, api, loader);
+    private Spider initSpider(Spider spider, String key, String ext) throws Exception {
+        spider.siteKey = key;
+        spider.net = new Net(JsHost.INSTANCE, key);
+        spider.local = new Local(key);
+        try {
+            spider.init(App.get(), ext);
+            return spider;
+        } catch (Throwable e) {
+            spider.dialog.close();
+            spider.js.close();
+            try {
+                spider.net.close();
+            } catch (RuntimeException | Error error) {
+                if (error != e) e.addSuppressed(error);
+            }
+            throw e;
+        }
     }
 
     private static DexClassLoader openDex(File file) throws Exception {
@@ -205,19 +246,20 @@ public class JarLoader extends SpiderLoader {
 
     static DexClassLoader newDex(File file) throws Exception {
         DexClassLoader loader = openDex(file);
-        initDex(loader);
-        return loader;
-    }
-
-    static Spider newSpider(String key, String api, DexClassLoader loader) throws Exception {
-        Spider spider;
         try {
-            spider = (Spider) loader.loadClass("com.github.catvod.spider." + api.substring(4)).getDeclaredConstructor().newInstance();
+            Class<?> clz = loader.loadClass("com.github.catvod.spider.Init");
+            clz.getMethod("init", Context.class).invoke(null, App.get());
+        } catch (ClassNotFoundException ignored) {
         } catch (InvocationTargetException e) {
             if (e.getCause() instanceof Exception error) throw error;
             if (e.getCause() instanceof Error error) throw error;
             throw e;
         }
+        return loader;
+    }
+
+    static Spider newSpider(String key, String api, DexClassLoader loader) throws Exception {
+        Spider spider = (Spider) loader.loadClass("com.github.catvod.spider." + api.substring(4)).getDeclaredConstructor().newInstance();
         spider.siteKey = key;
         spider.net = new Net(JsHost.INSTANCE, key);
         spider.local = new Local(key);

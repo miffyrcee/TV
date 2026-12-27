@@ -4,7 +4,6 @@ import android.net.Uri;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
-import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 
@@ -13,7 +12,6 @@ import com.fongmi.android.tv.bean.Drm;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Timeshift;
-import com.fongmi.android.tv.player.extractor.SabrSource;
 import com.fongmi.android.tv.setting.Setting;
 import com.github.catvod.utils.Auth;
 import com.github.catvod.utils.UriUtil;
@@ -23,7 +21,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 public class PlaySpec {
@@ -32,18 +29,13 @@ public class PlaySpec {
     private final List<Danmaku> danmakus;
     private MediaMetadata metadata;
     private List<Sub> subs;
-    private final List<MediaItem.SubtitleConfiguration> translatedSubtitles = new ArrayList<>();
     private String format;
     private String key;
     private String url;
-    private final Drm drm;
-    @Nullable private Drm timeshiftDrm;
+    private Drm drm;
     private Auth.Context auth;
-    private SabrSource sabr;
-    private String youTubeVideoId;
     private Timeshift timeshift;
     private long endingMs;
-    private Float initialSpeed;
     private int isoEditionIndex = C.INDEX_UNSET;
 
     private PlaySpec(String key, String url, Map<String, String> headers, String format, Drm drm, List<Sub> subs, List<Danmaku> danmakus, MediaMetadata metadata) {
@@ -69,19 +61,14 @@ public class PlaySpec {
     }
 
     public static PlaySpec from(Result result, String key, MediaMetadata metadata) {
-        return from(result, key, metadata, false);
+        PlaySpec spec = new PlaySpec(key, result.getRealUrl(), result.getHeader(), result.getFormat(), result.getDrm(), result.getSubs(), result.getDanmaku(), metadata);
+        spec.auth = result.getAuth();
+        spec.timeshift = result.getTimeshift();
+        return spec;
     }
 
     public static PlaySpec fromParse(Result result, String key, MediaMetadata metadata) {
-        return from(result, key, metadata, true);
-    }
-
-    private static PlaySpec from(Result result, String key, MediaMetadata metadata, boolean parse) {
-        PlaySpec spec = new PlaySpec(key, parse ? null : result.getRealUrl(), parse ? null : result.getHeader(), result.getFormat(), result.getDrm(), result.getSubs(), result.getDanmaku(), metadata);
-        if (!parse) {
-            spec.sabr = result.getSabr();
-            spec.youTubeVideoId = result.getYouTubeVideoId();
-        }
+        PlaySpec spec = new PlaySpec(key, null, null, result.getFormat(), result.getDrm(), result.getSubs(), result.getDanmaku(), metadata);
         spec.auth = result.getAuth();
         spec.timeshift = result.getTimeshift();
         return spec;
@@ -100,16 +87,6 @@ public class PlaySpec {
         return this;
     }
 
-    @Nullable
-    public Float getInitialSpeed() {
-        return initialSpeed;
-    }
-
-    public PlaySpec setInitialSpeed(@Nullable Float initialSpeed) {
-        this.initialSpeed = initialSpeed;
-        return this;
-    }
-
     public void setKey(String key) {
         this.key = key;
     }
@@ -120,22 +97,10 @@ public class PlaySpec {
 
     public void setUrl(String url) {
         this.url = url;
-        sabr = null;
-        youTubeVideoId = null;
-    }
-
-    public SabrSource getSabr() {
-        return sabr;
-    }
-
-    @Nullable
-    public String getYouTubeVideoId() {
-        return youTubeVideoId;
     }
 
     public Uri getUri() {
-        String source = auth == null ? url : auth.getUrl(url, headers == null ? Map.of() : headers);
-        return ConcatenatingUrl.matches(source) ? Uri.parse(source) : UriUtil.uri(source);
+        return UriUtil.uri(auth == null ? url : auth.getUrl(url, headers == null ? Map.of() : headers));
     }
 
     public Auth.Context getAuth() {
@@ -144,15 +109,6 @@ public class PlaySpec {
 
     public Timeshift getTimeshift() {
         return timeshift;
-    }
-
-    public void applyTimeshiftSource(Result source) {
-        url = source.getRealUrl();
-        sabr = source.getSabr();
-        youTubeVideoId = source.getYouTubeVideoId();
-        format = source.getFormat();
-        headers = new HashMap<>(source.getHeader());
-        timeshiftDrm = source.getDrm();
     }
 
     public int getIsoEditionIndex() {
@@ -182,19 +138,9 @@ public class PlaySpec {
         headers.put(HttpHeaders.CACHE_CONTROL, "no-cache");
     }
 
-    @Nullable
     public String getFormat() {
-        if (sabr != null) return MimeTypes.APPLICATION_MPD;
-        String mime = format == null ? "" : format.trim();
-        return mime.isEmpty() || "application/octet-stream".equalsIgnoreCase(mime) ? null : normalizeFormat(mime);
-    }
-
-    private static String normalizeFormat(String format) {
-        return switch (format.toLowerCase(Locale.ROOT)) {
-            case "hls", "m3u8", "application/x-mpegurl", "application/vnd.apple.mpegurl", "audio/x-mpegurl", "audio/mpegurl" -> MimeTypes.APPLICATION_M3U8;
-            case "dash", "mpd", "application/dash+xml" -> MimeTypes.APPLICATION_MPD;
-            default -> format;
-        };
+        if ((format == null || format.isEmpty()) && url != null && url.contains("/proxy/mpd/")) return MimeTypes.APPLICATION_MPD;
+        return format;
     }
 
     public void setFormat(String format) {
@@ -202,26 +148,11 @@ public class PlaySpec {
     }
 
     public Drm getDrm() {
-        return timeshiftDrm == null ? drm : timeshiftDrm;
+        return drm;
     }
 
     public List<Sub> getSubs() {
         return subs;
-    }
-
-    public void keepSubtitleSource(MediaItem.SubtitleConfiguration source) {
-        if (subs != null && subs.stream().anyMatch(sub -> sub != null && source.uri.equals(sub.getUri()))) return;
-        Sub subtitle = Sub.from(source.label, source.uri.toString(), source.language, source.mimeType);
-        subs = subs == null ? new ArrayList<>() : new ArrayList<>(subs);
-        subs.add(subtitle);
-    }
-
-    public List<MediaItem.SubtitleConfiguration> getTranslatedSubtitles() {
-        return Collections.unmodifiableList(translatedSubtitles);
-    }
-
-    public void addTranslatedSubtitle(MediaItem.SubtitleConfiguration subtitle) {
-        translatedSubtitles.add(subtitle);
     }
 
     public List<Danmaku> getDanmakus() {
@@ -248,10 +179,9 @@ public class PlaySpec {
     }
 
     public void setSub(Sub sub) {
-        if (sub == null || sub.isEmpty()) return;
         if (subs == null) subs = new ArrayList<>();
-        Uri uri = sub.getUri();
-        subs.removeIf(item -> item == null || item.isEmpty() || uri.equals(item.getUri()));
+        if (sub == null) return;
+        subs.remove(sub);
         clearForcedSubtitles();
         subs.add(0, sub);
     }

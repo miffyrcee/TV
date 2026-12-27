@@ -1,20 +1,14 @@
 package com.fongmi.android.tv.ui.fragment;
 
-import com.fongmi.android.tv.ui.dialog.GlassAlertBuilder;
-import android.content.Intent;
-import android.net.Uri;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.viewbinding.ViewBinding;
 
-import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Updater;
@@ -41,16 +35,12 @@ import com.fongmi.android.tv.ui.dialog.DepotDialog;
 import com.fongmi.android.tv.ui.dialog.DeviceConnectDialog;
 import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.LiveDialog;
-import com.fongmi.android.tv.ui.dialog.AppIconDialog;
-import com.fongmi.android.tv.ui.dialog.PySourceDialog;
 import com.fongmi.android.tv.ui.dialog.RestoreDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.dialog.ThemeDialog;
-import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
-import com.fongmi.android.tv.utils.PySourceManager;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.net.OkHttp;
@@ -63,14 +53,10 @@ import org.greenrobot.eventbus.ThreadMode;
 import java.util.ArrayList;
 import java.util.List;
 
-public class SettingFragment extends BaseFragment implements ConfigListener, SiteListener, LiveListener, ThemeDialog.Listener, AppIconDialog.Listener {
+public class SettingFragment extends BaseFragment implements ConfigListener, SiteListener, LiveListener, ThemeDialog.Listener {
 
     private FragmentSettingBinding mBinding;
     private String[] size;
-    private PySourceDialog pyDialog;
-    /** 当前对话框是哪个分组：false 普通组，true 隐私分组（决定导入的落点与刷新对象）。 */
-    private boolean pyPrivate;
-    private final ActivityResultLauncher<Intent> pyLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> FileChooser.getUris(result, this::onPyPicked));
 
     public static SettingFragment newInstance() {
         return new SettingFragment();
@@ -108,30 +94,15 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.liveUrl.setText(LiveConfig.getDesc());
         mBinding.wallUrl.setText(WallConfig.getDesc());
         mBinding.versionText.setText(BuildConfig.VERSION_NAME);
-        updateVersionDot();
-        com.fongmi.android.tv.VersionUpdater.get().checkSilently();
         setOtherText();
         setCacheText();
     }
 
-    /** 有新版 → 版本行右侧红点。 */
-    private void updateVersionDot() {
-        if (mBinding == null) return;
-        mBinding.versionDot.setVisibility(com.fongmi.android.tv.VersionUpdater.get().hasUpdate() ? android.view.View.VISIBLE : android.view.View.GONE);
-    }
-
-    @org.greenrobot.eventbus.Subscribe(threadMode = org.greenrobot.eventbus.ThreadMode.MAIN)
-    public void onVersionDot(com.fongmi.android.tv.VersionUpdater.VersionDotEvent event) {
-        updateVersionDot();
-    }
-
     private void setOtherText() {
         mBinding.themeColorText.setText(getThemeText());
-        mBinding.appIconText.setText(AppIconDialog.name(requireContext(), Setting.getIconStyle()));
         mBinding.dohText.setText(getDohList()[getDohIndex()]);
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
         mBinding.sizeText.setText((size = ResUtil.getStringArray(R.array.select_size))[PlayerSetting.getSize()]);
-        mBinding.pySourceText.setText(String.valueOf(PySourceManager.list().size()));
     }
 
     private void setCacheText() {
@@ -153,12 +124,10 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.cache.setOnClickListener(this::onCache);
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.player.setOnClickListener(this::onPlayer);
-        mBinding.pySource.setOnClickListener(this::onPySource);
-        mBinding.pySource.setOnLongClickListener(this::onPySourceLongClick);
-        mBinding.appIcon.setOnClickListener(view -> AppIconDialog.show(this));
+        mBinding.module.setOnClickListener(this::onModule);
+        mBinding.danmaku.setOnClickListener(this::onDanmaku);
         mBinding.restore.setOnClickListener(this::onRestore);
         mBinding.version.setOnClickListener(this::onVersion);
-        mBinding.about.setOnClickListener(this::onAbout);
         mBinding.vod.setOnLongClickListener(this::onVodEdit);
         mBinding.vodHome.setOnClickListener(this::onVodHome);
         mBinding.live.setOnLongClickListener(this::onLiveEdit);
@@ -295,54 +264,12 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         getRoot().change(2);
     }
 
-    private void onPySource(View view) {
-        openPyDialog(false);
+    private void onModule(View view) {
+        getRoot().change(6);
     }
 
-    /** 长按设置页的「PY 资源管理」→ 进入 PY 隐私分组。 */
-    private boolean onPySourceLongClick(View view) {
-        openPyDialog(true);
-        return true;
-    }
-
-    private void openPyDialog(boolean privateGroup) {
-        pyPrivate = privateGroup;
-        pyDialog = PySourceDialog.create(this::importPy, privateGroup);
-        pyDialog.show(this);
-    }
-
-    /** 对话框里点了「导入 PY」：由本 Fragment 发起文件选择（可多选）。 */
-    private void importPy() {
-        FileChooser.from(pyLauncher).showMultiple("text/x-python", new String[]{"text/x-python", "text/plain", "application/octet-stream", "*/*"});
-    }
-
-    private void onPyPicked(java.util.List<Uri> uris) {
-        if (uris == null || uris.isEmpty()) return;
-        final boolean privateGroup = pyPrivate;
-        com.github.catvod.utils.Task.execute(() -> {
-            int ok = 0;
-            String last = "";
-            String error = null;
-            for (Uri uri : uris) {
-                try {
-                    java.io.File file = PySourceManager.importUri(uri, privateGroup);
-                    last = file.getName();
-                    ok++;
-                } catch (Exception e) {
-                    error = e.getMessage() == null ? e.toString() : e.getMessage();
-                }
-            }
-            PySourceManager.apply();
-            final int count = ok;
-            final String lastName = last;
-            final String lastError = error;
-            App.post(() -> {
-                if (count > 0) Notify.show(count == 1 ? ResUtil.getString(R.string.py_source_import_ok, lastName) : ResUtil.getString(R.string.py_source_import_multi_ok, count));
-                else if (lastError != null) Notify.show(ResUtil.getString(R.string.py_source_import_fail, lastError));
-                if (pyDialog != null && pyDialog.isAdded()) pyDialog.refresh();
-                if (isAdded()) mBinding.pySourceText.setText(String.valueOf(PySourceManager.list().size()));
-            });
-        });
+    private void onDanmaku(View view) {
+        getRoot().change(3);
     }
 
     private void onThemeColor(View view) {
@@ -350,11 +277,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     }
 
     private void onVersion(View view) {
-        com.fongmi.android.tv.VersionUpdater.get().check(requireActivity());
-    }
-
-    private void onAbout(View view) {
-        com.fongmi.android.tv.ui.activity.AboutActivity.start(requireActivity());
+        Updater.get().start(requireActivity(), true);
     }
 
     private void setWallDefault(View view) {
@@ -379,7 +302,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     }
 
     private void setSize(View view) {
-        new GlassAlertBuilder(requireActivity()).setTitle(R.string.setting_size).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(size, PlayerSetting.getSize(), (dialog, which) -> {
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_size).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(size, PlayerSetting.getSize(), (dialog, which) -> {
             mBinding.sizeText.setText(size[which]);
             PlayerSetting.putSize(which);
             RefreshEvent.size();
@@ -388,7 +311,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     }
 
     private void setDoh(View view) {
-        new GlassAlertBuilder(requireActivity()).setTitle(R.string.setting_doh).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(getDohList(), getDohIndex(), (dialog, which) -> {
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.setting_doh).setNegativeButton(R.string.dialog_negative, null).setSingleChoiceItems(getDohList(), getDohIndex(), (dialog, which) -> {
             setDoh(VodConfig.get().getDoh().get(which));
             dialog.dismiss();
         }).show();
@@ -453,27 +376,10 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.wallUrl.setText(WallConfig.getDesc());
     }
 
-    @Subscribe(threadMode = ThreadMode.MAIN)
-    public void onRefreshEvent(RefreshEvent event) {
-        if (event.getType() != RefreshEvent.Type.HOME) return;
-        mBinding.pySourceText.setText(String.valueOf(PySourceManager.list().size()));
-    }
-
     @Override
     public void onHiddenChanged(boolean hidden) {
         if (hidden) return;
         setCacheText();
-    }
-
-    @Override
-    public void onResume() {
-        super.onResume();
-        if (mBinding != null) mBinding.appIconText.setText(AppIconDialog.name(requireContext(), Setting.getIconStyle()));
-    }
-
-    @Override
-    public void onIconChanged(int style) {
-        if (mBinding != null) mBinding.appIconText.setText(AppIconDialog.name(requireContext(), style));
     }
 
     @Override
