@@ -31,11 +31,10 @@ import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
-import androidx.media3.common.DiscMenuState;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
-import androidx.media3.ui.PlayerSeekView;
+import com.fongmi.android.tv.ui.custom.PlayerSeekView;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.transition.ChangeBounds;
@@ -46,10 +45,8 @@ import com.bumptech.glide.request.transition.Transition;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.api.DanmakuApi;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
@@ -75,11 +72,9 @@ import com.fongmi.android.tv.playback.vod.VodDetailResult;
 import com.fongmi.android.tv.playback.vod.VodPlayRequest;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.playback.vod.VodPlaybackHost;
-import com.fongmi.android.tv.playback.vod.VodPlaybackMedia;
 import com.fongmi.android.tv.player.media.MediaItemFactory;
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.service.PlaybackService;
-import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
 import com.fongmi.android.tv.ui.adapter.FlagAdapter;
@@ -92,16 +87,14 @@ import com.fongmi.android.tv.ui.custom.TapSeekFeedback;
 import com.fongmi.android.tv.ui.custom.CustomMovement;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.ui.dialog.CastDialog;
-import com.fongmi.android.tv.ui.dialog.ChapterDialog;
 import com.fongmi.android.tv.ui.dialog.ControlDialog;
-import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
-import com.fongmi.android.tv.ui.dialog.DecoderSettingDialog;
-import com.fongmi.android.tv.ui.dialog.EditionDialog;
+import com.fongmi.android.tv.ui.dialog.DanmakuMenuDialog;
+import com.fongmi.android.tv.ui.dialog.DanmakuSearchDialog;
+import com.fongmi.android.tv.ui.dialog.DanmakuSettingDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeGridDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
 import com.fongmi.android.tv.ui.dialog.InfoDialog;
 import com.fongmi.android.tv.ui.dialog.ParseDialog;
-import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
 import com.fongmi.android.tv.ui.dialog.ReceiveDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
 import com.fongmi.android.tv.ui.dialog.TrackDialog;
@@ -123,11 +116,14 @@ import org.greenrobot.eventbus.ThreadMode;
 import java.util.List;
 import java.util.Objects;
 
-public class VideoActivity extends PlaybackActivity implements Clock.Callback, TouchInput.Listener, ControlDialog.Listener, ParseDialog.Listener, VodPlaybackHost, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener {
+public class VideoActivity extends PlaybackActivity implements Clock.Callback, TouchInput.Listener, ControlDialog.Listener, ParseDialog.Listener, VodPlaybackHost, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener, DanmakuMenuDialog.Listener, DanmakuSearchDialog.Listener, DanmakuSettingDialog.Listener {
 
     private ActivityVideoBinding mBinding;
     private VideoViewModel mViewModel;
     private VodPlaybackController mVod;
+    private com.fongmi.android.tv.danmaku.DanmakuView mDanmakuView;
+    private String mDanmakuKey = "";
+    private String mDanmakuFailedKey = "";
     private FlagAdapter mFlagAdapter;
     private EpisodeAdapter mEpisodeAdapter;
     private QualityAdapter mQualityAdapter;
@@ -333,9 +329,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         externalPlaybackCompleted = false;
         mBinding.swipeLayout.setRefreshing(true);
         saveHistory(true);
-        stopBackgroundAudio();
         mVod.reset();
-        setPlaybackIntent(intent);
+        setIntent(intent);
         renderFallbackName(getName());
         updateNavigationKey();
         checkControl();
@@ -359,13 +354,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mR3 = this::setOrient;
         mR4 = this::showEmpty;
         mPiP = new PiP();
-        checkDanmakuImg();
         setRecyclerView();
         setVideoView();
         setViewModel();
         showProgress();
         setAnimator();
         renderFallbackName(getName());
+        initDanmaku();
         checkId();
     }
 
@@ -385,13 +380,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.control.info.setOnClickListener(view -> onInfo());
         mBinding.control.keep.setOnClickListener(view -> onKeep());
         mBinding.control.play.setOnClickListener(view -> checkPlay());
+        mBinding.control.full.setOnClickListener(view -> onFull());
         mBinding.control.next.setOnClickListener(view -> checkNext());
         mBinding.control.prev.setOnClickListener(view -> checkPrev());
         mBinding.control.setting.setOnClickListener(view -> onSetting());
         mBinding.control.heading.setOnLongClickListener(view -> onChange());
         mBinding.control.right.lock.setOnClickListener(view -> onLock());
         mBinding.control.right.rotate.setOnClickListener(view -> onRotate());
-        mBinding.control.danmaku.setOnClickListener(view -> onDanmakuShow());
         mBinding.control.action.text.setOnClickListener(this::onTrack);
         mBinding.control.action.audio.setOnClickListener(this::onTrack);
         mBinding.control.action.video.setOnClickListener(this::onTrack);
@@ -400,21 +395,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.control.action.reset.setOnClickListener(view -> onReset());
         mBinding.control.action.replay.setOnClickListener(view -> onReplay());
         mBinding.control.action.parse.setOnClickListener(view -> onParse());
-        mBinding.control.action.player.setOnClickListener(view -> onPlayer());
-        mBinding.control.action.decoder.setOnClickListener(view -> onDecoder());
         mBinding.control.action.ending.setOnClickListener(view -> onEnding());
         mBinding.control.action.repeat.setOnClickListener(view -> onRepeat());
         mBinding.control.action.opening.setOnClickListener(view -> onOpening());
-        mBinding.control.action.danmaku.setOnClickListener(view -> onDanmaku());
-        mBinding.control.action.edition.setOnClickListener(view -> onEdition());
-        mBinding.control.action.chapter.setOnClickListener(view -> onChapter());
-        mBinding.control.action.discMenu.setOnClickListener(this::onDiscMenu);
-        mBinding.control.action.discMenu.setOnLongClickListener(this::onDiscMenuLong);
         mBinding.control.action.episodes.setOnClickListener(view -> onEpisodes());
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.ending.setOnLongClickListener(view -> onEndingReset());
         mBinding.control.action.opening.setOnLongClickListener(view -> onOpeningReset());
-        mBinding.video.setOnTouchListener((view, event) -> dispatchDiscMenuTouch(event) || mInput.onTouchEvent(event));
+        mBinding.video.setOnTouchListener((view, event) -> mInput.onTouchEvent(event));
         mBinding.control.action.getRoot().setOnTouchListener(this::onActionTouch);
         mBinding.swipeLayout.setOnRefreshListener(this::onSwipeRefresh);
     }
@@ -444,8 +432,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     private void setVideoView() {
-        PlayerEngineDialog.setText(mBinding.control.action.player);
-        mBinding.control.action.danmaku.setVisibility(DanmakuSetting.isLoad() ? View.VISIBLE : View.GONE);
         mBinding.video.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> mPiP.update(this, view));
     }
 
@@ -649,12 +635,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         checkControl();
     }
 
-    private void stopBackgroundAudio() {
-        if (!isAudioOnly()) return;
-        if (isBindingOwner()) stopPlaybackForRefresh();
-        setAudioOnly(false);
-    }
-
     @Override
     public void resetPlaybackForError(String msg, boolean resetTracks) {
         mBinding.swipeLayout.setEnabled(true);
@@ -699,7 +679,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     public void startPlayback(Result result, boolean useParse, long startPositionMs, MediaMetadata metadata) {
         ExternalPlayback.apply(result, getIntent());
         startPositionMs = ExternalPlayback.takePosition(getIntent(), startPositionMs);
-        if (startWebPlayback(mBinding.video, result, metadata)) return;
+        if (startWebPlayback(mBinding.video, result)) return;
         startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata);
     }
 
@@ -724,13 +704,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     @Override
-    public void loadDanmaku(Result result, History history, Episode episode) {
-        VodPlaybackMedia.searchDanmaku(result, history, episode, () -> isNativePlaybackCurrent() && mVod.isCurrentResult(result), player()::setDanmaku, player()::addDanmaku);
-    }
-
-    @Override
     public void renderDetail(Vod item, History history) {
         mHistory = history;
+        autoLoadDanmaku(false);
         mBinding.swipeLayout.setRefreshing(false);
         mBinding.progressLayout.showContent();
         renderFallbackName(item.getName());
@@ -822,6 +798,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     @Override
     public void renderHistory(History history) {
         mHistory = history;
+        autoLoadDanmaku(false);
         mBinding.control.action.opening.setText(openingText(history.getOpening()));
         mBinding.control.action.ending.setText(endingText(history.getEnding()));
         setScale(getScale());
@@ -850,6 +827,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.control.title.setSelected(true);
         mBinding.control.subtitle.setText(metadata.subtitle);
         mBinding.control.subtitle.setVisibility(TextUtils.isEmpty(metadata.subtitle) ? View.GONE : View.VISIBLE);
+        autoLoadDanmaku(false);
     }
 
     @Override
@@ -1083,6 +1061,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         ControlDialog.create().parent(mBinding).parse(isUseParse()).player(player()).show(this);
     }
 
+    private void onFull() {
+        if (isFullscreen()) exitFullscreen();
+        else enterFullscreen();
+    }
+
     private void onLock() {
         setLock(!isLock());
         setRequestedOrientation(getLockOrient());
@@ -1102,37 +1085,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         hideControl();
     }
 
-    private void onEdition() {
-        EditionDialog.create().player(player()).show(this);
-        hideControl();
-    }
-
-    private void onChapter() {
-        ChapterDialog.create().show(this);
-        hideControl();
-    }
-
-    private void onDiscMenu(View view) {
-        openDiscMenu();
-        hideControl();
-    }
-
-    private boolean onDiscMenuLong(View view) {
-        if (openDiscPopupMenu()) hideControl();
-        return true;
-    }
-
-    private void onDanmaku() {
-        DanmakuDialog.create().show(this);
-        hideControl();
-    }
-
-    private void onDanmakuShow() {
-        DanmakuSetting.putShow(!DanmakuSetting.isShow());
-        checkDanmakuImg();
-        syncDanmakuEnabled();
-    }
-
     private void onRepeat() {
         player().setRepeatOne(!player().isRepeatOne());
         mBinding.control.action.repeat.setSelected(player().isRepeatOne());
@@ -1144,8 +1096,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     private void onScale() {
-        if (mInput.isScaled()) mInput.resetScale();
-        else setScale((getScale() + 1) % ResUtil.getStringArray(R.array.select_scale).length);
+        setScale((getScale() + 1) % ResUtil.getStringArray(R.array.select_scale).length);
         setR1Callback();
     }
 
@@ -1227,16 +1178,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         EpisodeListDialog.create().episodes(mEpisodeAdapter.getItems()).show(this);
     }
 
-    private void onPlayer() {
-        PlayerEngineDialog.show(this);
-        hideControl();
-    }
-
-    private void onDecoder() {
-        DecoderSettingDialog.create().show(this);
-        hideControl();
-    }
-
     private boolean onActionTouch(View v, MotionEvent e) {
         setR1Callback();
         return false;
@@ -1260,8 +1201,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         setVideoView(true);
         setRequestedOrientation(PlaybackOrientation.getEnterFullscreenOrientation(player().isPortrait()));
         mBinding.control.heading.setVisibility(View.VISIBLE);
+        mBinding.control.full.setVisibility(View.GONE);
         setRotate(player().isPortrait());
-        mInput.resetScale();
         App.post(mR3, 2000);
         hideControl();
     }
@@ -1275,8 +1216,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         setRequestedOrientation(PlaybackOrientation.getExitFullscreenOrientation(isPort()));
         mBinding.episode.postDelayed(() -> mBinding.episode.scrollToPosition(mEpisodeAdapter.getPosition()), 100);
         mBinding.control.heading.setVisibility(View.INVISIBLE);
+        mBinding.control.full.setVisibility(View.VISIBLE);
         setVideoView(false);
-        mInput.resetScale();
         App.post(mR3, 2000);
         setRotate(false);
         hideControl();
@@ -1317,19 +1258,162 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.widget.error.setText("");
     }
 
+    /** 弹幕开关/设置变了以后刷新弹幕层显示。 */
     private void syncDanmakuEnabled() {
-        player().setDanmakuEnabled(DanmakuSetting.isShow());
+        if (mDanmakuView == null) return;
+        mDanmakuView.setVisibility(com.fongmi.android.tv.setting.DanmakuSetting.isEnabled() ? View.VISIBLE : View.GONE);
+        mDanmakuView.invalidate();
     }
 
     private void hideDanmaku() {
-        player().setDanmakuEnabled(false);
+        if (mDanmakuView == null) return;
+        mDanmakuView.setVisibility(View.GONE);
+    }
+
+    private void initDanmaku() {
+        mDanmakuView = mBinding.danmakuView;
+        mDanmakuView.setVisibility(com.fongmi.android.tv.setting.DanmakuSetting.isEnabled() ? View.VISIBLE : View.GONE);
+        mBinding.control.danmaku.setVisibility(View.VISIBLE);
+        mBinding.control.danmaku.setOnClickListener(view -> onDanmakuMenu());
+        mBinding.control.action.danmaku.setOnClickListener(view -> onDanmakuMenu());
+    }
+
+    private void onDanmakuMenu() {
+        DanmakuMenuDialog.create(this).show(this);
+    }
+
+    /** 当前播放进度（弹幕异步回调时用）：Activity 已销毁 / Service 已断开时返回 0，不能直接调 player()。 */
+    private long danmakuPosition() {
+        if (isFinishing() || isDestroyed()) return 0;
+        PlaybackService service = service();
+        if (service == null) return 0;
+        try {
+            return service.player().getPosition();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 弹幕异步回调里还能不能更新界面。 */
+    private boolean canApplyDanmaku() {
+        return mDanmakuView != null && !isFinishing() && !isDestroyed() && service() != null;
+    }
+
+    /** 用当前播放的片名/集数自动找弹幕并加载。 */
+    private void autoLoadDanmaku(boolean manual) {
+        if (!com.fongmi.android.tv.setting.DanmakuSetting.isEnabled() && !manual) return;
+        String name = getName();
+        if (TextUtils.isEmpty(name) && mHistory != null) name = Objects.toString(mHistory.getVodName(), "");
+        if (TextUtils.isEmpty(name)) name = Objects.toString(com.fongmi.android.tv.playback.vod.VodPlaybackInfo.get().title(), "");
+        // 集数优先用真正在播的那一集的名字（上游同样是 history.vodName + episode.name），
+        // 拿不到才退回 history 的备注（备注常是「更新至12集」这种整句，搜不到东西）。
+        String episode = Objects.toString(com.fongmi.android.tv.playback.vod.VodPlaybackInfo.get().episodeName(), "");
+        if (TextUtils.isEmpty(episode) && mHistory != null) episode = Objects.toString(mHistory.getVodRemarks(), "");
+        if (TextUtils.isEmpty(name)) return;
+        final String keyword = name;
+        final String ep = episode;
+        String key = keyword + '|' + ep;
+        if (key.equals(mDanmakuKey) || key.equals(mDanmakuFailedKey)) return;
+        mDanmakuKey = key;
+        com.fongmi.android.tv.setting.DanmakuSetting.putLastQuery(keyword, ep);
+        Notify.show(R.string.danmaku_loading);
+        new Thread(() -> {
+            try {
+                java.util.List<com.fongmi.android.tv.bean.Danmaku> list = com.fongmi.android.tv.danmaku.DanmakuApi.search(keyword, ep);
+                // 逐条试源：第一个源下不到弹幕就换下一个，不再只看 list.get(0) 而拿到 0 条
+                java.util.List<com.fongmi.android.tv.danmaku.DanmakuItem> items = com.fongmi.android.tv.danmaku.DanmakuApi.pickAndLoad(list);
+                if (items.isEmpty()) {
+                    // 搜到候选源但一条都下不到（源失效/格式不支持）时不清 key、也不拉黑，
+                    // 等下一次 READY/detail 还能重试；确实一个源都没有才把这个关键词记成失败
+                    if (list.isEmpty()) mDanmakuFailedKey = key;
+                    else mDanmakuKey = "";
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Notify.show(R.string.danmaku_not_found);
+                    });
+                    return;
+                }
+                runOnUiThread(() -> {
+                    if (!canApplyDanmaku()) {
+                        // 播放服务还没连上：清掉 key，STATE_READY 时再搜一次（否则这次结果被丢掉就再也不搜）
+                        mDanmakuKey = "";
+                        return;
+                    }
+                    mDanmakuView.setItems(items);
+                    mDanmakuView.seek(danmakuPosition());
+                    Notify.show(getString(R.string.danmaku_loaded, items.size()));
+                });
+            } catch (Exception e) {
+                mDanmakuFailedKey = key;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Notify.show(e.getMessage() == null ? e.toString() : e.getMessage());
+                });
+            }
+        }).start();
+    }
+
+    private void syncDanmakuPosition() {
+        if (mDanmakuView == null || service() == null) return;
+        mDanmakuView.setSpeedMultiplier(player().getSpeed());
+        mDanmakuView.sync(player().getPosition());
+        mDanmakuView.setVisibility(com.fongmi.android.tv.setting.DanmakuSetting.isEnabled() ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    public void onToggleDanmaku() {
+        boolean next = !com.fongmi.android.tv.setting.DanmakuSetting.isEnabled();
+        com.fongmi.android.tv.setting.DanmakuSetting.putEnabled(next);
+        syncDanmakuEnabled();
+        Notify.show(next ? R.string.danmaku_toggle_on : R.string.danmaku_toggle_off);
+    }
+
+    @Override
+    public void onReloadDanmaku() {
+        mDanmakuKey = "";
+        mDanmakuFailedKey = "";
+        autoLoadDanmaku(true);
+    }
+
+    @Override
+    public void onSearchDanmaku() {
+        DanmakuSearchDialog.create(player(), this).show(this);
+    }
+
+    @Override
+    public void onOpenDanmakuSetting() {
+        DanmakuSettingDialog.create().show(getSupportFragmentManager(), "danmaku_setting");
+    }
+
+    @Override
+    public void onDanmakuPicked(com.fongmi.android.tv.bean.Danmaku item) {
+        Notify.show(R.string.danmaku_loading);
+        new Thread(() -> {
+            try {
+                java.util.List<com.fongmi.android.tv.danmaku.DanmakuItem> items = com.fongmi.android.tv.danmaku.DanmakuApi.load(item.getUrl());
+                runOnUiThread(() -> {
+                    if (!canApplyDanmaku()) return;
+                    mDanmakuView.setItems(items);
+                    mDanmakuView.seek(danmakuPosition());
+                    Notify.show(getString(R.string.danmaku_loaded, items.size()));
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Notify.show(e.getMessage() == null ? e.toString() : e.getMessage());
+                });
+            }
+        }).start();
+    }
+
+    @Override
+    public void onDanmakuSettingChanged() {
+        syncDanmakuEnabled();
     }
 
     private void showControl() {
         if (service() == null || isInPictureInPictureMode()) return;
         if (isDiscMenuActive()) updatePlayControl(isPlayingForControls());
-        updateDiscMenuVisibility();
-        mBinding.control.danmaku.setVisibility(isLock() || !player().haveDanmaku() ? View.GONE : View.VISIBLE);
         mBinding.control.setting.setVisibility(mHistory == null || isFullscreen() ? View.GONE : View.VISIBLE);
         mBinding.control.right.rotate.setVisibility(isFullscreen() && !isLock() ? View.VISIBLE : View.GONE);
         mBinding.control.keep.setVisibility(mHistory == null || isFullscreen() ? View.GONE : View.VISIBLE);
@@ -1349,11 +1433,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     private void hideControl() {
         mBinding.control.getRoot().setVisibility(View.GONE);
         App.removeCallbacks(mR1);
-    }
-
-    @Override
-    protected void onDiscMenuLongPress() {
-        showControl();
     }
 
     @Override
@@ -1426,10 +1505,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.control.right.lock.setImageResource(isLock() ? R.drawable.ic_control_lock_on : R.drawable.ic_control_lock_off);
     }
 
-    private void checkDanmakuImg() {
-        mBinding.control.danmaku.setImageResource(DanmakuSetting.isShow() ? R.drawable.ic_control_danmaku_on : R.drawable.ic_control_danmaku_off);
-    }
-
     private void createKeep() {
         Keep keep = new Keep();
         keep.setKey(getHistoryKey());
@@ -1482,6 +1557,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         }
 
         @Override
+        public boolean isExternalPlaybackActive() {
+            return isWebPlaybackActive();
+        }
+
+        @Override
         public void onPlay() {
             VideoActivity.this.onPlay();
         }
@@ -1513,8 +1593,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
         @Override
         public void onAudio() {
-            setAudioOnly(true);
             Util.moveToBackground(VideoActivity.this);
+            setAudioOnly(true);
         }
     };
 
@@ -1555,18 +1635,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     @Override
-    public void onDiscMenuStateChanged(@NonNull DiscMenuState state) {
-        if (!isNativePlaybackCurrent()) return;
-        super.onDiscMenuStateChanged(state);
-        updateDiscMenuVisibility();
-        if (isDiscMenuTransition()) hideProgress();
-    }
-
-    private void updateDiscMenuVisibility() {
-        mBinding.control.action.discMenu.setVisibility(hasDiscMenu() ? View.VISIBLE : View.GONE);
-    }
-
-    @Override
     protected void onStateChanged(int state) {
         switch (state) {
             case Player.STATE_BUFFERING:
@@ -1580,6 +1648,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
                 player().reset();
                 mVod.bindNativeSkip();
                 mClock.setCallback(this);
+                autoLoadDanmaku(false);
                 break;
             case Player.STATE_ENDED:
                 hideProgress();
@@ -1632,7 +1701,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     private void updatePlayControl(boolean isPlaying) {
         mBinding.control.play.setImageResource(isPlaying ? androidx.media3.ui.R.drawable.exo_icon_pause : androidx.media3.ui.R.drawable.exo_icon_play);
-        mPiP.update(this, isPlaying, getPlaybackControlId());
+        mPiP.update(this, isPlaying);
     }
 
     @Override
@@ -1648,6 +1717,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         long duration = getPlayerDuration();
         if (position < 0) return;
         mVod.onTimeChanged(time, position, duration);
+        syncDanmakuPosition();
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -1663,7 +1733,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         else if (event.getType() == RefreshEvent.Type.PLAYER) mVod.refresh();
         else if (event.getType() == RefreshEvent.Type.KEEP) checkKeepImg();
         else if (event.getType() == RefreshEvent.Type.SUBTITLE) player().setSub(Sub.from(event.getPath()));
-        else if (event.getType() == RefreshEvent.Type.DANMAKU) player().setDanmaku(Danmaku.from(event.getPath()));
     }
 
     @Override
@@ -1714,12 +1783,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     @Override
     protected void onWebPlaybackChanged(boolean active) {
-        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.repeat, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.danmaku, mBinding.control.action.edition, mBinding.control.action.chapter, mBinding.control.action.opening, mBinding.control.action.ending);
+        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.repeat, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.opening, mBinding.control.action.ending);
         if (!active) {
             setPlaybackMode();
             setTrackVisible();
             setMediaOptionVisible();
-            mBinding.control.action.danmaku.setVisibility(DanmakuSetting.isLoad() ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -1753,10 +1821,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     private void onPlay() {
         if (resumeWebPlayback()) return;
-        if (isBindingOwner() && player().hasPlaySpec() && player().getCurrentMediaItem() == null) {
-            mVod.refresh();
-            return;
-        }
         if (mHistory != null && isEnded() && !isDiscMenuActive() && !isIsoPlaybackOngoing()) controller().seekTo(mVod.openingPositionMs());
         if (!player().isEmpty() && isIdle()) controller().prepare();
         if (isEnded() && isIsoPlaybackOngoing()) controller().setPlayWhenReady(true);
@@ -1800,7 +1864,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     @Override
     public void onCasted() {
-        completeCast();
+        player().stop();
     }
 
     @Override
@@ -1835,22 +1899,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         if (progress < 35) mBinding.widget.volumeIcon.setImageResource(R.drawable.ic_widget_volume_low);
         else if (progress < 70) mBinding.widget.volumeIcon.setImageResource(R.drawable.ic_widget_volume_medium);
         else mBinding.widget.volumeIcon.setImageResource(R.drawable.ic_widget_volume_high);
-    }
-
-    @Override
-    public boolean isScaleEnabled() {
-        return isFullscreen() && !isInPictureInPictureMode();
-    }
-
-    @Override
-    public void onPinchScale(float scaleX, float scaleY) {
-        if (!mScaleFeedback.isActive()) PlaybackAction.hideSpeedHint(mBinding.widget.message);
-        mScaleFeedback.show(scaleX, scaleY);
-    }
-
-    @Override
-    public void onPinchScaleEnd() {
-        mScaleFeedback.hide();
     }
 
     @Override
@@ -1931,8 +1979,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         super.onUserLeaveHint();
         if (isRedirect()) return;
         if (isLock()) App.post(this::onLock, 500);
-        if (!isBindingOwner() || !isWebPlaybackActive() && !isPlaybackCurrent()) return;
-        mPiP.update(this, isPlayingForControls(), getPlaybackControlId());
+        if (service() == null) return;
         if (hasWebMediaTarget()) mPiP.enter(this, getWebVideoWidth(), getWebVideoHeight());
         else if (!isWebPlaybackActive() && player().haveTrack(C.TRACK_TYPE_VIDEO)) mPiP.enter(this, player().getVideoWidth(), player().getVideoHeight());
     }
@@ -1946,7 +1993,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     private void onEnterPictureInPicture() {
-        setAudioOnly(false);
         if (!isFullscreen()) setVideoView(true);
         dismissDialogs();
         hideControl();
@@ -1978,6 +2024,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     protected void onStart() {
         super.onStart();
         mClock.stop().start();
+        setAudioOnly(false);
         setStop(false);
     }
 
@@ -2011,8 +2058,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         if (mVod != null) mVod.releaseNativeSkip();
         mClock.release();
         saveHistory(true);
-        Timer.get().reset(getPlaybackControlId());
-        if (isBindingOwner()) DanmakuApi.cancelAutomaticSearch();
+        Timer.get().reset();
         RefreshEvent.keep();
         App.removeCallbacks(mR1, mR2, mR3, mR4);
         super.onDestroy();

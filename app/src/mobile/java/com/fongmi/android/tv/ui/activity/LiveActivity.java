@@ -17,7 +17,7 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
-import androidx.media3.ui.PlayerSeekView;
+import com.fongmi.android.tv.ui.custom.PlayerSeekView;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
@@ -64,12 +64,9 @@ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.InfoDialog;
 import com.fongmi.android.tv.ui.dialog.LiveDialog;
 import com.fongmi.android.tv.ui.dialog.PassDialog;
-import com.fongmi.android.tv.ui.dialog.PlayerEngineDialog;
-import com.fongmi.android.tv.ui.dialog.DecoderSettingDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
 import com.fongmi.android.tv.ui.dialog.TrackDialog;
 import com.fongmi.android.tv.utils.Biometric;
-import com.fongmi.android.tv.utils.EpgLayout;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PiP;
@@ -80,7 +77,6 @@ import com.fongmi.android.tv.utils.Util;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
-import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -204,8 +200,6 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         mBinding.control.action.invert.setOnClickListener(view -> onInvert());
         mBinding.control.action.across.setOnClickListener(view -> onAcross());
         mBinding.control.action.change.setOnClickListener(view -> onChange());
-        mBinding.control.action.player.setOnClickListener(view -> onPlayer());
-        mBinding.control.action.decoder.setOnClickListener(view -> onDecoder());
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.getRoot().setOnTouchListener(this::onActionTouch);
         mBinding.video.setOnTouchListener((view, event) -> mInput.onTouchEvent(event));
@@ -222,7 +216,6 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     private void setVideoView() {
         setScale(LiveSetting.getScale());
-        PlayerEngineDialog.setText(mBinding.control.action.player);
         mBinding.control.action.invert.setSelected(LiveSetting.isInvert());
         mBinding.control.action.across.setSelected(LiveSetting.isAcross());
         mBinding.control.action.change.setSelected(LiveSetting.isChange());
@@ -314,6 +307,17 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         setWidth(mBinding.channel, width);
     }
 
+    private void setWidth(Epg epg) {
+        int padding = ResUtil.dp2px(48);
+        if (epg.getList().isEmpty()) return;
+        int minWidth = ResUtil.getTextWidth(epg.getList().get(0).getTime(), 12);
+        if (epg.getWidth() == 0) for (EpgData item : epg.getList()) epg.setWidth(Math.max(epg.getWidth(), ResUtil.getTextWidth(item.getTitle(), 14)));
+        int maxWidth = ResUtil.getScreenWidth() / 2;
+        int minContentWidth = Math.min(minWidth + padding, maxWidth);
+        int width = epg.getWidth() == 0 ? 0 : Math.clamp(epg.getWidth() + padding, minContentWidth, maxWidth);
+        setWidth(mBinding.epgData, width);
+    }
+
     private void setWidth(View view, int width) {
         ViewGroup.LayoutParams params = view.getLayoutParams();
         if (params.width == width) return;
@@ -390,8 +394,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     private void onScale() {
-        if (mInput.isScaled()) mInput.resetScale();
-        else setScale((LiveSetting.getScale() + 1) % ResUtil.getStringArray(R.array.select_scale).length);
+        setScale((LiveSetting.getScale() + 1) % ResUtil.getStringArray(R.array.select_scale).length);
         setR1Callback();
     }
 
@@ -429,16 +432,6 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         mBinding.control.action.change.setSelected(LiveSetting.isChange());
     }
 
-    private void onPlayer() {
-        PlayerEngineDialog.show(this);
-        hideControl();
-    }
-
-    private void onDecoder() {
-        DecoderSettingDialog.create().show(this);
-        hideControl();
-    }
-
     private boolean onActionTouch(View v, MotionEvent e) {
         if (e.getAction() == MotionEvent.ACTION_UP) setR1Callback();
         return false;
@@ -462,18 +455,12 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         hideEpg();
     }
 
-    private boolean openEpg(Channel item) {
-        if (mChannel == null || !mChannel.equals(item) || !mChannel.getGroup().equals(mGroup)) return false;
-        Epg epg = mChannel.getGuide(getZoneId());
-        if (epg.getList().isEmpty()) return false;
-        EpgData selected = mLive.getGuideSelection(epg.getCurrent());
-        setEpg(epg, selected);
-        int position = epg.getList().indexOf(selected);
-        if (position >= 0) scrollToPosition(mBinding.epgData, position);
+    private void showEpg(Channel item) {
+        if (mChannel == null || mChannel.getData(mViewModel.getZoneId()).getList().isEmpty() || mEpgDataAdapter.getItemCount() == 0 || !mChannel.equals(item) || !mChannel.getGroup().equals(mGroup)) return;
+        scrollToPosition(mBinding.epgData, item.getData(mViewModel.getZoneId()).getSelected());
         mBinding.epgData.setVisibility(View.VISIBLE);
         mBinding.channel.setVisibility(View.GONE);
         mBinding.group.setVisibility(View.GONE);
-        return true;
     }
 
     private void hideEpg() {
@@ -590,8 +577,8 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onItemClick(Channel item) {
-        if (item.isSelected() && openEpg(item)) return;
-        if (mGroup != null) mLive.selectChannel(item.group(mGroup));
+        if (!item.getData(mViewModel.getZoneId()).getList().isEmpty() && item.isSelected() && mChannel != null && mChannel.equals(item) && mChannel.getGroup().equals(mGroup)) showEpg(item);
+        else if (mGroup != null) mLive.selectChannel(item.group(mGroup));
     }
 
     @Override
@@ -625,6 +612,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     private void setInfo() {
+        mViewModel.getEpg(mChannel);
         mBinding.widget.play.setText("");
         mBinding.widget.name.setMaxEms(48);
         mChannel.loadLogo(mBinding.widget.logo);
@@ -636,22 +624,14 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         mBinding.widget.line.setVisibility(mChannel.getLineVisible());
         mBinding.control.action.line.setText(mBinding.widget.line.getText());
         mBinding.control.action.line.setVisibility(mBinding.widget.line.getVisibility());
-        mViewModel.getEpg(mChannel);
     }
 
     private void onEpgLoaded(Epg epg) {
         if (mChannel == null || !mChannel.getTvgId().equals(epg.getKey())) return;
-        EpgData current = epg.getCurrent();
-        setEpg(epg, mLive.getGuideSelection(current));
-        mLive.onEpgChanged(current);
-    }
-
-    private void setEpg(Epg epg, EpgData selected) {
-        ZoneId zoneId = getZoneId();
-        LocalDate today = LocalDate.now(zoneId);
-        long catchupStart = mChannel.getCatchupStart(today, zoneId);
-        mEpgDataAdapter.setEpg(epg, today, catchupStart, selected);
-        if (!epg.getList().isEmpty()) setWidth(mBinding.epgData, EpgLayout.getWidth(mBinding.epgData, epg, today, catchupStart));
+        EpgData data = epg.getEpgData();
+        mEpgDataAdapter.addAll(epg.getList());
+        mLive.onEpgChanged(data);
+        setWidth(epg);
     }
 
     private void onXmlParsed(boolean success) {
@@ -711,14 +691,14 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     @Override
-    public void hideProgramGuide() {
+    public void onCatchupRequested() {
         hideUI();
     }
 
     @Override
-    public void preparePlaybackForRefresh(boolean retry) {
+    public void preparePlaybackForRefresh() {
         mInput.cancelSeek();
-        player().prepareForReplacement(retry);
+        player().prepareForReplacement();
     }
 
     @Override
@@ -732,12 +712,12 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     public void startPlayback(Result result, long position, MediaMetadata metadata) {
         mInput.cancelSeek();
         mPlaybackKey = result.getRealUrl();
-        if (startWebPlayback(result, metadata)) return;
+        if (startWebPlayback(result)) return;
         startPlayer(mPlaybackKey, result, false, getHome().getTimeout(), position, metadata);
     }
 
-    private boolean startWebPlayback(Result result, MediaMetadata metadata) {
-        if (!startWebPlayback(mBinding.video, result, metadata, mInput::onTouchEvent)) return false;
+    private boolean startWebPlayback(Result result) {
+        if (!startWebPlayback(mBinding.video, result, mInput::onTouchEvent)) return false;
         updateNavigationKey(mPlaybackKey);
         return true;
     }
@@ -762,10 +742,6 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     @Override
     public void renderChannelSelection(Channel channel) {
         if (mGroup != null) mGroup.setPosition(mChannelAdapter.setSelected(channel.group(mGroup)));
-        if (mChannel != channel) {
-            mViewModel.cancelEpg();
-            mEpgDataAdapter.clear();
-        }
         mChannel = channel;
         setArtwork();
         showInfo();
@@ -803,7 +779,6 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     }
 
     private void resetAdapter() {
-        mViewModel.cancelEpg();
         mBinding.control.action.line.setVisibility(View.GONE);
         mBinding.control.title.setText("");
         mBinding.control.subtitle.setText("");
@@ -841,6 +816,11 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         }
 
         @Override
+        public boolean isExternalPlaybackActive() {
+            return isWebPlaybackActive();
+        }
+
+        @Override
         public void onPlay() {
             LiveActivity.this.onPlay();
         }
@@ -868,8 +848,8 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
         @Override
         public void onAudio() {
-            setAudioOnly(true);
             Util.moveToBackground(LiveActivity.this);
+            setAudioOnly(true);
         }
     };
 
@@ -896,7 +876,8 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     protected boolean onRefresh() {
-        return mLive.refreshAfterError();
+        mLive.refresh();
+        return true;
     }
 
     @Override
@@ -934,7 +915,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     private void updatePlayControl(boolean isPlaying) {
         mBinding.control.play.setImageResource(isPlaying ? androidx.media3.ui.R.drawable.exo_icon_pause : androidx.media3.ui.R.drawable.exo_icon_play);
-        mPiP.update(this, isPlaying, getPlaybackControlId());
+        mPiP.update(this, isPlaying);
     }
 
     @Override
@@ -1026,7 +1007,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     protected void onWebPlaybackChanged(boolean active) {
-        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video);
+        PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video);
         if (!active) {
             setPlaybackMode();
             setTrackVisible();
@@ -1057,8 +1038,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     private void onPlay() {
         if (resumeWebPlayback()) return;
-        if (isBindingOwner() && player().hasPlaySpec() && player().getCurrentMediaItem() == null) mLive.refresh();
-        else controller().play();
+        controller().play();
     }
 
     public boolean isRotate() {
@@ -1082,7 +1062,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
 
     @Override
     public void onCasted() {
-        completeCast();
+        player().stop();
     }
 
     @Override
@@ -1113,22 +1093,6 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         if (progress < 35) mBinding.widget.volumeIcon.setImageResource(R.drawable.ic_widget_volume_low);
         else if (progress < 70) mBinding.widget.volumeIcon.setImageResource(R.drawable.ic_widget_volume_medium);
         else mBinding.widget.volumeIcon.setImageResource(R.drawable.ic_widget_volume_high);
-    }
-
-    @Override
-    public boolean isScaleEnabled() {
-        return !isInPictureInPictureMode();
-    }
-
-    @Override
-    public void onPinchScale(float scaleX, float scaleY) {
-        if (!mScaleFeedback.isActive()) PlaybackAction.hideSpeedHint(mBinding.widget.message);
-        mScaleFeedback.show(scaleX, scaleY);
-    }
-
-    @Override
-    public void onPinchScaleEnd() {
-        mScaleFeedback.hide();
     }
 
     @Override
@@ -1187,8 +1151,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
         super.onUserLeaveHint();
         if (isRedirect()) return;
         if (isLock()) App.post(this::onLock, 500);
-        if (!isBindingOwner() || !isWebPlaybackActive() && !isPlaybackCurrent()) return;
-        mPiP.update(this, isWebPlaybackActive() ? isWebPlaybackPlaying() : player().isPlaying(), getPlaybackControlId());
+        if (service() == null) return;
         if (hasWebMediaTarget()) mPiP.enter(this, getWebVideoWidth(), getWebVideoHeight());
         else if (!isWebPlaybackActive() && player().haveTrack(C.TRACK_TYPE_VIDEO)) mPiP.enter(this, player().getVideoWidth(), player().getVideoHeight());
     }
@@ -1196,9 +1159,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, @NonNull Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
-        if (!isBindingOwner()) return;
         if (isInPictureInPictureMode) {
-            setAudioOnly(false);
             hideControl();
             hideInfo();
             hideUI();
@@ -1223,6 +1184,7 @@ public class LiveActivity extends PlaybackActivity implements TouchInput.Listene
     @Override
     protected void onStart() {
         super.onStart();
+        setAudioOnly(false);
         setStop(false);
     }
 

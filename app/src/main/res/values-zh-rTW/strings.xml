@@ -4,11 +4,6 @@
     <string name="app_name">米米影視</string>
 
     <!-- Live -->
-    <string name="epg_today">今天</string>
-    <string name="epg_tomorrow">明天</string>
-    <string name="epg_yesterday">昨天</string>
-    <string name="epg_day_before_yesterday">前天</string>
-    <string name="epg_outside_catchup_range">超出設定的回看範圍</string>
     <string name="live_pass">密碼</string>
     <string name="live_refresh">刷新</string>
     <string name="live_line">來源 <xliff:g name="name">%s</xliff:g></string>
@@ -54,6 +49,8 @@
     <string name="play_disc_menu_unavailable">目前無法開啟此光碟選單。若為 BD-J，請先到「設定 → 模組管理」安裝 Java 執行環境。</string>
     <string name="play_disc_menu_timeout">選單尚未開啟，請再試一次</string>
     <string name="play_scale">原始</string>
+    <string name="play_fullscreen">全螢幕</string>
+    <string name="play_switch_player">切換播放器</string>
     <string name="play_config">配置</string>
     <string name="play_change">換源</string>
     <string name="play_invert">反轉</string>
@@ -276,6 +273,54 @@
     <string name="setting_wall">壁紙</string>
     <string name="setting_player">播放設定</string>
     <string name="setting_module">模組管理</string>
+    <string name="setting_py_source">PY 資源管理</string>
+    <string name="setting_app_icon">桌面圖示</string>
+    <string name="icon_style_applied">圖示已切換為：%1$s</string>
+    <string-array name="icon_style">
+        <item>全息黑</item>
+        <item>純白</item>
+        <item>天藍</item>
+        <item>青綠</item>
+        <item>極光</item>
+    </string-array>
+    <string name="py_source_import">匯入 PY</string>
+    <string name="py_source_empty">還沒有匯入 PY 源</string>
+    <string name="py_source_title">PY 資源管理</string>
+    <string name="py_source_remove">移除</string>
+    <string name="py_source_import_ok">已匯入：%1$s</string>
+    <string name="py_source_import_fail">匯入失敗：%1$s</string>
+    <string name="py_source_removed">已移除：%1$s</string>
+    <string name="py_source_need_python">正在安裝 Python 執行環境…</string>
+    <string name="py_source_no_bundled">本機 CPU 無內建 Python 執行環境</string>
+    <string name="py_source_test">檢測解析</string>
+    <string name="py_source_test_ok">%1$s 解析成功：%2$s</string>
+    <string name="py_source_test_fail">%1$s 解析失敗：%2$s</string>
+    <string name="py_source_import_multi_ok">已匯入 %1$d 個檔案</string>
+    <string name="py_source_test_summary">檢測結果：正常 %1$d 個，有問題 %2$d 個</string>
+    <string name="py_source_test_report_title">檢測解析結果</string>
+    <string name="py_source_test_ok_detail">解析成功 · 分類 %1$d 個，影片 %2$d 個</string>
+    <string name="py_source_test_fail_detail">解析失敗 · %1$s</string>
+    <string name="py_source_test_ok_raw">解析成功 · %1$s</string>
+    <string name="py_source_status_ok">正常</string>
+    <string name="py_source_status_fail">有問題</string>
+    <string name="py_check_ok">看起來正常（%1$d 行）</string>
+    <string name="py_check_no_home">沒有找到 homeContent()</string>
+    <string name="py_check_no_spider">沒有找到 class Spider</string>
+    <string name="py_check_unreadable">讀不出來：%1$s</string>
+    <string name="py_check_empty">檔案是空的</string>
+    <string name="py_check_missing">檔案不存在</string>
+    <string name="py_source_select_none">沒有選取檔案</string>
+    <string name="py_source_drag_hint">上下拖曳可排序</string>
+    <string name="py_source_drag_tip">長按項目拖曳即可自由排序</string>
+    <string name="py_source_move_tip">按上下鍵移動位置，再按 OK 完成</string>
+    <string name="py_source_move_done">順序已儲存</string>
+    <string name="py_private_title">PY 隱私分組</string>
+    <string name="py_private_empty">還沒有隱私分組的 PY 源</string>
+    <string name="py_private_enable">啟用隱私分組</string>
+    <string name="py_private_enabled">已啟用隱私分組：隱私源將進入首頁站點列表</string>
+    <string name="py_private_disabled">已關閉隱私分組：隱私源不進首頁站點列表</string>
+    <string name="py_source_longpress_private">長按進入隱私分組</string>
+    <string name="menu_select_file">選擇 PY 檔案（可多選）</string>
     <string name="setting_danmaku">彈幕設定</string>
     <string name="setting_incognito">無痕模式</string>
     <string name="setting_theme_color">主題色彩</string>
@@ -288,6 +333,11 @@
     <string name="setting_backup">備份</string>
     <string name="setting_restore">還原</string>
     <string name="setting_version">版本</string>
+    <string name="setting_disclaimer">免責聲明</string>
+    <string name="setting_disclaimer_hint">點擊查看</string>
+    <string name="disclaimer_title">千映影視軟體免責聲明</string>
+    <string name="setting_license">開源授權條款（GPL-3.0）</string>
+    <string name="license_title">GNU 通用公眾授權條款 v3.0</string>
     <string name="setting_choose">選擇</string>
     <string name="setting_off">關</string>
     <string name="setting_on">開</string>
@@ -368,7 +418,6 @@
     <string name="player_mpv_conf">mpv.conf</string>
     <string name="player_mpv_gpu_next">gpu-next</string>
     <string name="player_mpv_vulkan">Vulkan</string>
-    <string name="player_mpv_direct_video_output">視訊直出</string>
     <string name="player_motion_restart">下次開啟影片時套用</string>
     <string name="player_motion">畫面補幀</string>
     <string name="player_motion_fps">%1$d fps</string>
@@ -430,7 +479,7 @@
     <string name="error_video_effect_unsupported">目前播放方式不支援畫質設定</string>
     <string name="error_video_effect_drm">DRM 影片不支援畫質設定</string>
     <string name="error_video_effect_tunnel">Tunnel 模式下不支援畫質設定</string>
-    <string name="error_video_effect_mpv_direct_output">視訊直出時不支援畫質設定</string>
+    <string name="error_video_effect_dolby_vision_passthrough">杜比視界直通不支援畫質設定</string>
     <string name="error_play_tvbus">錯誤代碼：<xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">暫無播放資料</string>
     <string name="error_empty">這裡什麼都沒有 👀</string>
@@ -533,14 +582,8 @@
     <string name="decoder_mode_hardware_detail">僅使用硬體 MediaCodec 解碼</string>
     <string name="decoder_mode_software">軟解</string>
     <string name="decoder_mode_software_detail">僅使用軟體 MediaCodec 解碼</string>
-    <string name="decoder_mode_ffmpeg">FFmpeg 軟解</string>
+    <string name="decoder_mode_ffmpeg">軟體</string>
     <string name="decoder_mode_ffmpeg_detail">使用 FFmpeg 軟體解碼</string>
-    <string name="decoder_preferred">指定解碼器</string>
-    <string name="decoder_preferred_detail">選擇目前格式的系統解碼器</string>
-    <string name="decoder_preferred_unavailable">目前軌道沒有可選的解碼器。</string>
-    <string name="decoder_preferred_name_unavailable">目前軌道無法使用 %1$s</string>
-    <string name="decoder_mode_ffmpeg_audio_detail">以 FFmpeg 在本機解碼音訊並輸出 PCM</string>
-    <string name="decoder_mode_ffmpeg_audio_update">請更新 MPV 模組以使用 FFmpeg 音訊軟解。</string>
     <string name="decoder_mode_unavailable">目前播放引擎沒有可切換的解碼模式。</string>
 
     <string name="dialog_action_search_subtitles">搜尋字幕</string>
@@ -705,4 +748,73 @@
     <string name="content_translation_ocr_korean">韓文</string>
     <string name="content_translation_ocr_progress">正在辨識字幕 %1$d</string>
 
+    <string name="danmaku_enable">啟用彈幕</string>
+    <string name="danmaku_color">彈幕顏色</string>
+    <string name="danmaku_color_random">隨機</string>
+    <string name="danmaku_speed_title">速度</string>
+    <string name="danmaku_area">顯示區域</string>
+    <string name="danmaku_fps_title">幀率</string>
+    <string name="danmaku_follow_speed">跟隨倍速</string>
+    <string name="danmaku_service_title">彈幕接口</string>
+    <string name="danmaku_service_auto">自動</string>
+    <string name="danmaku_api_hint">填寫彈幕搜尋接口</string>
+    <string name="danmaku_name_hint">自訂名稱</string>
+    <string name="danmaku_name">彈幕名稱</string>
+    <string name="danmaku_toggle_off">關閉彈幕</string>
+    <string name="danmaku_toggle_on">啟用彈幕</string>
+    <string name="danmaku_reload">重新載入彈幕</string>
+    <string name="danmaku_search_title">搜尋彈幕</string>
+    <string name="danmaku_search">搜尋</string>
+    <string name="danmaku_search_hint">片名關鍵字</string>
+    <string name="danmaku_search_episode_hint">集數（可選）</string>
+    <string name="danmaku_search_empty">沒有找到彈幕</string>
+    <string name="danmaku_loading">正在載入彈幕…</string>
+    <string name="danmaku_loaded">彈幕已載入：%1$d 條</string>
+    <string name="danmaku_not_found">沒有找到當前影片的彈幕源</string>
+    <string name="danmaku_seek_desc">按住小愛心左右滑動調節</string>
+    <string name="danmaku_auto_on_hint">開：自動採集彈幕（搜尋介面 + 彈彈Play）</string>
+    <string name="danmaku_auto_off_hint">關：只用下面填寫的搜尋介面</string>
+    <string name="danmaku_api_list_title">彈幕搜尋介面</string>
+    <string name="danmaku_api_add">新增</string>
+    <string name="danmaku_api_empty">還沒有搜尋介面，點右上角「新增」</string>
+    <string name="danmaku_api_delete_confirm">刪除這個搜尋介面？</string>
+    <string name="danmaku_api_name">介面名稱</string>
+    <string name="version_check">檢查更新</string>
+    <string name="version_checking">正在檢查更新…</string>
+    <string name="version_no_update">已是最新版本</string>
+    <string name="version_new_found">發現新版本 %s</string>
+    <string name="version_ignore">忽略</string>
+    <string name="version_download">下載新版本</string>
+    <string name="version_downloading">正在下載 %d%%</string>
+    <string name="version_download_failed">下載失敗：%s</string>
+    <string name="version_install">安裝</string>
+    <string name="version_latest_hint">點擊檢查更新</string>
+    <string name="setting_about">關於</string>
+    <string name="about_privacy_title">隱私政策說明</string>
+    <string name="about_disclaimer_title">免責聲明</string>
+    <string name="about_open_repo">進入倉庫查看</string>
+    <string name="about_repo_url">https://github.com/JTYAD/qianying-tv</string>
+    <string name="about_source">上游來源：FongMi/TV 5.9.4（GPL-3.0）二次開發，永久免費開源，不收費、不設卡密</string>
+    <string name="danmaku_api_pushed">已收到手機推送的彈幕介面</string>
+    <string name="danmaku_api_push">彈幕介面</string>
+    <string name="danmaku_api_push_hint">填寫彈幕搜尋介面後傳送，會自動寫入電視端彈幕設定。</string>
+    <string name="danmaku_api_push_sent">彈幕介面已推送到裝置</string>
+    <string name="danmaku_api_push_empty">請填寫彈幕介面位址</string>
+    <string name="version_downloading_btn">正在下載</string>
+    <string name="danmaku_api_test">檢測</string>
+    <string name="danmaku_api_testing">正在檢測彈幕介面…</string>
+    <string name="danmaku_api_test_ok">正常 · %1$s → %2$d 個結果，%3$d 條彈幕</string>
+    <string name="danmaku_api_test_empty">無結果 · %1$s</string>
+    <string name="danmaku_api_test_fail">失敗 · %1$s：%2$s</string>
+    <string name="danmaku_api_test_none">還沒有填寫彈幕搜尋介面</string>
+    <string name="danmaku_api_test_auto">自動採集：搜到 %1$d 個源，共 %2$d 條彈幕</string>
+    <string name="danmaku_api_test_auto_empty">自動採集沒搜到這個片名的彈幕</string>
+    <string name="danmaku_api_test_auto_fail">自動採集失敗：%1$s</string>
+    <string name="web_qrcode_title">掃碼設定</string>
+    <string name="web_qrcode_hint">手機掃碼在網頁端設定，儲存後自動同步到電視</string>
+    <string name="web_qrcode_open">在電視上開啟</string>
+    <string name="config_update_node">更新設定</string>
+    <string name="config_update_node_done">設定已是最新</string>
+    <string name="config_update_node_updated">設定已更新</string>
+    <string name="config_update_node_kept">更新失敗，繼續使用本機快取：%1$s</string>
 </resources>

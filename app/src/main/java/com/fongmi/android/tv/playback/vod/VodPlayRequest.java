@@ -19,17 +19,15 @@ public final class VodPlayRequest {
     private final boolean builtin;
     private final int qualityPosition;
     private final long startPositionMs;
-    private final boolean replay;
     @Nullable private final YouTubeQuality youTubeQuality;
 
-    private VodPlayRequest(String key, String flag, String id, boolean builtin, int qualityPosition, long startPositionMs, boolean replay, @Nullable YouTubeQuality youTubeQuality) {
+    private VodPlayRequest(String key, String flag, String id, boolean builtin, int qualityPosition, long startPositionMs, @Nullable YouTubeQuality youTubeQuality) {
         this.flag = flag == null ? "" : flag;
         this.key = key == null ? "" : key;
         this.id = id == null ? "" : id;
         this.builtin = builtin;
         this.qualityPosition = qualityPosition;
         this.startPositionMs = startPositionMs;
-        this.replay = replay;
         this.youTubeQuality = youTubeQuality;
     }
 
@@ -42,7 +40,7 @@ public final class VodPlayRequest {
     }
 
     public static VodPlayRequest create(String key, Flag flag, Episode episode, boolean builtin, int qualityPosition, long startPositionMs) {
-        return new VodPlayRequest(key, flag.getFlag(), episode.getUrl(), builtin, qualityPosition, startPositionMs, false, null);
+        return new VodPlayRequest(key, flag.getFlag(), episode.getUrl(), builtin, qualityPosition, startPositionMs, null);
     }
 
     public boolean isBuiltin() {
@@ -50,19 +48,11 @@ public final class VodPlayRequest {
     }
 
     public VodPlayRequest withEpisode(Episode episode) {
-        return new VodPlayRequest(key, flag, episode.getUrl(), builtin, qualityPosition, startPositionMs, replay, youTubeQuality);
+        return new VodPlayRequest(key, flag, episode.getUrl(), builtin, qualityPosition, startPositionMs, youTubeQuality);
     }
 
     VodPlayRequest withYouTubeQuality(YouTubeQuality selection) {
-        return new VodPlayRequest(key, flag, id, builtin, qualityPosition, startPositionMs, replay, selection);
-    }
-
-    VodPlayRequest asReplay() {
-        return new VodPlayRequest(key, flag, id, builtin, qualityPosition, C.TIME_UNSET, true, youTubeQuality);
-    }
-
-    boolean isReplay() {
-        return replay;
+        return new VodPlayRequest(key, flag, id, builtin, qualityPosition, startPositionMs, selection);
     }
 
     void applyYouTubeQuality(Result result) {

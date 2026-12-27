@@ -2,11 +2,15 @@ package com.fongmi.android.tv.ui.activity;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Updater;
@@ -27,30 +31,40 @@ import com.fongmi.android.tv.impl.SiteListener;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
+import com.fongmi.android.tv.ui.dialog.AppIconDialog;
 import com.fongmi.android.tv.ui.dialog.ConfigDialog;
 import com.fongmi.android.tv.ui.dialog.DepotDialog;
 import com.fongmi.android.tv.ui.dialog.DohDialog;
 import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.LiveDialog;
+import com.fongmi.android.tv.ui.dialog.PySourceDialog;
 import com.fongmi.android.tv.ui.dialog.RestoreDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
+import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
+import com.fongmi.android.tv.utils.PySourceManager;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Task;
 
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
-public class SettingActivity extends BaseActivity implements ConfigListener, SiteListener, LiveListener, DohDialog.Listener {
+public class SettingActivity extends BaseActivity implements ConfigListener, SiteListener, LiveListener, DohDialog.Listener, AppIconDialog.Listener {
 
     private ActivitySettingBinding mBinding;
     private String[] size;
+    private PySourceDialog pyDialog;
+    /** 当前对话框是哪个分组：false 普通组，true 隐私分组。 */
+    private boolean pyPrivate;
+    private final ActivityResultLauncher<Intent> pyLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> FileChooser.getUris(result, this::onPyPicked));
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, SettingActivity.class));
@@ -86,6 +100,13 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.dohText.setText(getDohList()[getDohIndex()]);
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
         mBinding.sizeText.setText((size = ResUtil.getStringArray(R.array.select_size))[PlayerSetting.getSize()]);
+        mBinding.pySourceText.setText(String.valueOf(PySourceManager.list().size()));
+        mBinding.appIconText.setText(AppIconDialog.name(this, Setting.getIconStyle()));
+    }
+
+    @Override
+    public void onIconChanged(int style) {
+        mBinding.appIconText.setText(AppIconDialog.name(this, style));
     }
 
     private void setCacheText() {
@@ -107,9 +128,14 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.cache.setOnClickListener(this::onCache);
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.player.setOnClickListener(this::onPlayer);
-        mBinding.module.setOnClickListener(view -> ModuleActivity.start(this));
+        mBinding.pySource.setOnClickListener(view -> onPySource());
+        mBinding.pySource.setOnLongClickListener(view -> onPySourceLongClick());
+        mBinding.appIcon.setOnClickListener(view -> AppIconDialog.show(this));
         mBinding.restore.setOnClickListener(this::onRestore);
         mBinding.version.setOnClickListener(this::onVersion);
+        updateVersionDot();
+        com.fongmi.android.tv.VersionUpdater.get().checkSilently();
+        mBinding.about.setOnClickListener(this::onAbout);
         mBinding.vod.setOnLongClickListener(this::onVodEdit);
         mBinding.vodHome.setOnClickListener(this::onVodHome);
         mBinding.live.setOnLongClickListener(this::onLiveEdit);
@@ -129,6 +155,56 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     public void setConfig(Config config) {
         if (config.getUrl().startsWith("file")) PermissionUtil.requestFile(this, allGranted -> load(config));
         else load(config);
+    }
+
+    private void onPySource() {
+        openPyDialog(false);
+    }
+
+    /** 长按设置页的「PY 资源管理」→ 进入 PY 隐私分组。 */
+    private boolean onPySourceLongClick() {
+        openPyDialog(true);
+        return true;
+    }
+
+    private void openPyDialog(boolean privateGroup) {
+        pyPrivate = privateGroup;
+        pyDialog = PySourceDialog.create(this::importPy, privateGroup);
+        pyDialog.show(this);
+    }
+
+    /** 对话框里点了「导入 PY」：由 Activity 发起文件选择（可多选）。 */
+    private void importPy() {
+        FileChooser.from(pyLauncher).showMultiple("text/x-python", new String[]{"text/x-python", "text/plain", "application/octet-stream", "*/*"});
+    }
+
+    private void onPyPicked(java.util.List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) return;
+        final boolean privateGroup = pyPrivate;
+        Task.execute(() -> {
+            int ok = 0;
+            String last = "";
+            String error = null;
+            for (Uri uri : uris) {
+                try {
+                    File file = PySourceManager.importUri(uri, privateGroup);
+                    last = file.getName();
+                    ok++;
+                } catch (Exception e) {
+                    error = e.getMessage() == null ? e.toString() : e.getMessage();
+                }
+            }
+            PySourceManager.apply();
+            final int count = ok;
+            final String lastName = last;
+            final String lastError = error;
+            App.post(() -> {
+                if (count > 0) Notify.show(count == 1 ? ResUtil.getString(R.string.py_source_import_ok, lastName) : ResUtil.getString(R.string.py_source_import_multi_ok, count));
+                else if (lastError != null) Notify.show(ResUtil.getString(R.string.py_source_import_fail, lastError));
+                if (pyDialog != null && pyDialog.isAdded()) pyDialog.refresh();
+                if (mBinding != null) mBinding.pySourceText.setText(String.valueOf(PySourceManager.list().size()));
+            });
+        });
     }
 
     private void load(Config config) {
@@ -233,7 +309,22 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private void onVersion(View view) {
-        Updater.get().start(this, true);
+        com.fongmi.android.tv.VersionUpdater.get().check(this);
+    }
+
+    /** 有新版 → 版本行右侧红点。 */
+    private void updateVersionDot() {
+        if (mBinding == null) return;
+        mBinding.versionDot.setVisibility(com.fongmi.android.tv.VersionUpdater.get().hasUpdate() ? View.VISIBLE : View.GONE);
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onVersionDot(com.fongmi.android.tv.VersionUpdater.VersionDotEvent event) {
+        updateVersionDot();
+    }
+
+    private void onAbout(View view) {
+        com.fongmi.android.tv.ui.activity.AboutActivity.start(this);
     }
 
     private void setWallDefault(View view) {

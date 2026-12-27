@@ -136,4 +136,15 @@ public class Setting {
     public static void putZhuyin(boolean zhuyin) {
         Prefers.put("zhuyin", zhuyin);
     }
+
+    /** 桌面图标风格：0 全息黑，1 纯白，2 天蓝，3 青绿，4 极光。只能从图标库选。 */
+    public static int getIconStyle() {
+        return Math.clamp(Prefers.getInt("icon_style", 0), 0, IconStyles.length - 1);
+    }
+
+    public static void putIconStyle(int style) {
+        Prefers.put("icon_style", Math.clamp(style, 0, IconStyles.length - 1));
+    }
+
+    public static final String[] IconStyles = {"IconHolo", "IconWhite", "IconSky", "IconMint", "IconAurora"};
 }

@@ -108,6 +108,7 @@ public final class Download implements AutoCloseable {
     private boolean separateParts;
     private int threads;
     private boolean rangeUnsupported;
+    private Call.Factory customFactory;
 
     public static Download create(String url, File target) {
         return new Download(url, target);
@@ -184,6 +185,12 @@ public final class Download implements AutoCloseable {
         return this;
     }
 
+    /** 指定下载用的 OkHttp 客户端；配合 threads() 才会启用多线程分片。 */
+    public Download factory(Call.Factory factory) {
+        this.customFactory = factory;
+        return this;
+    }
+
     public Download allowEmpty(boolean allowEmpty) {
         this.allowEmpty = allowEmpty;
         return this;
@@ -206,7 +213,7 @@ public final class Download implements AutoCloseable {
             cancelRequests();
         });
         try {
-            download(null, cancellation, progress);
+            download(customFactory, cancellation, progress);
             cancellation.throwIfCanceled();
             return target;
         } finally {

@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
 import androidx.viewpager.widget.ViewPager;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Cache;
 import com.fongmi.android.tv.bean.Class;
@@ -49,12 +50,22 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         start(activity, key, result, false);
     }
 
+    /** 从首页分类条直接进某个分类。 */
+    public static void start(Activity activity, String key, Result result, int category) {
+        start(activity, key, result, false, category);
+    }
+
     private static void start(Activity activity, String key, Result result, boolean home) {
+        start(activity, key, result, home, 0);
+    }
+
+    private static void start(Activity activity, String key, Result result, boolean home, int category) {
         if (result == null || result.getTypes().isEmpty()) return;
         Intent intent = new Intent(activity, VodActivity.class);
         intent.putExtra("key", key);
         intent.putExtra("result", result);
         intent.putExtra("home", home);
+        intent.putExtra("category", category);
         activity.startActivity(intent);
     }
 
@@ -120,6 +131,8 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
 
     private void setPager() {
         mBinding.pager.setAdapter(new PageAdapter(getSupportFragmentManager()));
+        int category = getIntent().getIntExtra("category", 0);
+        if (category > 0 && hasCategories()) App.post(() -> selectCategory(Math.min(category, mAdapter.getItemCount() - 1)), 100);
     }
 
     private void setViewModel() {

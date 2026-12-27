@@ -1,55 +1,35 @@
 package com.fongmi.android.tv.setting;
 
-import android.graphics.Typeface;
 import android.text.TextUtils;
 
-import androidx.annotation.Nullable;
+import com.fongmi.android.tv.App;
+import java.util.ArrayList;
+import java.util.List;
 
-import androidx.media3.ui.danmaku.DanmakuConfig;
-
-import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.player.mpv.MpvConfigFile;
-import com.fongmi.android.tv.player.subtitle.ExternalFont;
 import com.github.catvod.utils.Prefers;
 
+/** 弹幕设置：开关、颜色、字号/行距/透明度/速度/区域/帧率/跟随倍速、搜索接口与服务类型。 */
 public class DanmakuSetting {
 
-    private static final float MIN_TEXT_SCALE = 0.5f;
-    private static final float MAX_TEXT_SCALE = 3.0f;
-    private static final float MIN_TRANSPARENCY = 0.0f;
-    private static final float MAX_TRANSPARENCY = 0.9f;
-    private static final float MIN_STROKE_WIDTH_MULTIPLIER = 0.05f;
-    private static final float MAX_STROKE_WIDTH_MULTIPLIER = 0.3f;
-    private static final float MIN_PROJECTION_OFFSET = 0.02f;
-    private static final float MAX_PROJECTION_OFFSET = 0.15f;
-    private static final long MIN_DURATION_MS = 3000L;
-    private static final long MAX_DURATION_MS = 15000L;
-    private static final long MIN_FIXED_DURATION_MS = 2000L;
-    private static final long MAX_FIXED_DURATION_MS = 10000L;
-    private static final int MIN_MAX_ON_SCREEN = 10;
-    private static final int MAX_MAX_ON_SCREEN = 500;
-    private static final float MIN_SCROLL_AREA_RATIO = 0.1f;
-    private static final float MAX_SCROLL_AREA_RATIO = 1.0f;
-    private static final float MIN_SCROLL_GAP_RATIO = 0.0f;
-    private static final float MAX_SCROLL_GAP_RATIO = 5.0f;
-    private static final float MIN_LINE_SPACING = 1.0f;
-    private static final float MAX_LINE_SPACING = 2.0f;
-    private static final int MIN_MAX_SCROLL_LINES = 0;
-    private static final int MAX_MAX_SCROLL_LINES = 20;
-    private static final int MIN_MAX_FIXED_LINES = 0;
-    private static final int MAX_MAX_FIXED_LINES = 10;
+    public static final int COLOR_DEFAULT = 0;
+    public static final int COLOR_RANDOM = 1;
+    public static final int COLOR_FIXED = 2;
+    public static final int COLOR_GRADIENT = 3;
 
-    public static boolean isLoad() {
-        return Prefers.getBoolean("danmaku_load");
+    /** 可选颜色：白、黄、青、粉、紫、淡紫、青绿、橙、红。 */
+    public static final int[] COLORS = {0xFFFFFFFF, 0xFFFFE94D, 0xFF4DD8FF, 0xFFFF87B2, 0xFF9E8CFF, 0xFFD9CCFF, 0xFF3ED6C4, 0xFFFFA64D, 0xFFFF6B6B};
+    public static final int[] FPS = {30, 60, 90, 120};
+
+    public static boolean isEnabled() {
+        return Prefers.getBoolean("danmaku_enabled", true);
     }
 
-    public static void putLoad(boolean danmakuLoad) {
-        Prefers.put("danmaku_load", danmakuLoad);
-        if (danmakuLoad) putShow(true);
+    public static void putEnabled(boolean enabled) {
+        Prefers.put("danmaku_enabled", enabled);
     }
 
     public static boolean isAuto() {
-        return Prefers.getBoolean("danmaku_auto");
+        return Prefers.getBoolean("danmaku_auto", true);
     }
 
     public static void putAuto(boolean auto) {
@@ -57,329 +37,234 @@ public class DanmakuSetting {
     }
 
     public static boolean isSpiderFirst() {
-        return Prefers.getBoolean("danmaku_spider_first");
+        return Prefers.getBoolean("danmaku_spider_first", false);
     }
 
-    public static void putSpiderFirst(boolean spiderFirst) {
-        Prefers.put("danmaku_spider_first", spiderFirst);
+    public static void putSpiderFirst(boolean first) {
+        Prefers.put("danmaku_spider_first", first);
     }
 
-    public static String getApiUrl() {
-        return Prefers.getString("danmaku_api_url", "");
+    /** 单条搜索接口地址（旧字段，保留兼容；新代码用 apiList）。 */
+    public static String getApi() {
+        return Prefers.getString("danmaku_api", "");
     }
 
-    public static void putApiUrl(String url) {
-        Prefers.put("danmaku_api_url", url);
+    public static void putApi(String url) {
+        Prefers.put("danmaku_api", url == null ? "" : url.trim());
     }
 
-    public static boolean isShow() {
-        return Prefers.getBoolean("danmaku_show", true);
+    /** 自定义接口名称（显示用，可留空）。 */
+    public static String getName() {
+        return Prefers.getString("danmaku_api_name", "");
     }
 
-    public static void putShow(boolean danmakuShow) {
-        Prefers.put("danmaku_show", danmakuShow);
+    public static void putName(String name) {
+        Prefers.put("danmaku_api_name", name == null ? "" : name.trim());
     }
 
-    public static float getTextScale() {
-        return Math.clamp(Prefers.getFloat("danmaku_text_scale", 1f), MIN_TEXT_SCALE, MAX_TEXT_SCALE);
+    /** 多接口列表：每行「名称|地址」，存在 Prefers 的 danmaku_api_list 里。 */
+    public static List<ApiItem> getApiList() {
+        List<ApiItem> list = new ArrayList<>();
+        String raw = Prefers.getString("danmaku_api_list", "");
+        if (TextUtils.isEmpty(raw)) {
+            // 首次升级：把旧单条接口迁进列表
+            String legacy = getApi();
+            if (!TextUtils.isEmpty(legacy)) {
+                list.add(new ApiItem(getName(), legacy));
+                saveApiList(list);
+            }
+            return list;
+        }
+        for (String line : raw.split("\n")) {
+            if (TextUtils.isEmpty(line) || !line.contains("|")) continue;
+            int idx = line.indexOf('|');
+            list.add(new ApiItem(normalizeName(line.substring(0, idx)), line.substring(idx + 1)));
+        }
+        return list;
     }
 
-    public static void putTextScale(float value) {
-        Prefers.put("danmaku_text_scale", Math.clamp(value, MIN_TEXT_SCALE, MAX_TEXT_SCALE));
+    public static void saveApiList(List<ApiItem> list) {
+        StringBuilder sb = new StringBuilder();
+        for (ApiItem item : list) {
+            if (item == null || TextUtils.isEmpty(item.url)) continue;
+            if (sb.length() > 0) sb.append("\n");
+            String name = item.name == null ? "" : item.name.replace("|", " ").replace("\n", " ");
+            sb.append(name).append('|').append(item.url.replace("\n", " "));
+        }
+        Prefers.put("danmaku_api_list", sb.toString());
     }
 
-    public static float getTransparency() {
-        return Math.clamp(Prefers.getFloat("danmaku_transparency", 0f), MIN_TRANSPARENCY, MAX_TRANSPARENCY);
+    /** 接口列表变化的监听（手机网页推送后，打开着的弹幕设置面板要能立刻刷新出来）。 */
+    private static final List<Runnable> LISTENERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addListener(Runnable listener) {
+        if (listener != null && !LISTENERS.contains(listener)) LISTENERS.add(listener);
     }
 
-    public static void putTransparency(float value) {
-        Prefers.put("danmaku_transparency", Math.clamp(value, MIN_TRANSPARENCY, MAX_TRANSPARENCY));
+    public static void removeListener(Runnable listener) {
+        LISTENERS.remove(listener);
     }
 
-    public static boolean isTextBold() {
-        return Prefers.getBoolean("danmaku_text_bold");
+    private static void notifyApiChanged() {
+        for (Runnable listener : LISTENERS) App.post(listener);
     }
 
-    public static void putTextBold(boolean value) {
-        Prefers.put("danmaku_text_bold", value);
+    public static void addApi(String name, String url) {
+        if (TextUtils.isEmpty(url)) return;
+        List<ApiItem> list = getApiList();
+        list.add(new ApiItem(TextUtils.isEmpty(name) ? "" : name.trim(), url.trim()));
+        saveApiList(list);
+        notifyApiChanged();
     }
 
-    @Nullable
-    public static ExternalFont.Item getFont() {
-        return ExternalFont.find(Prefers.getString("danmaku_font", ""), MpvConfigFile.getSubtitleFontsDirectory());
+    /**
+     * 自动编号名（「接口 1」「接口 2」…）不落盘保存，一律留空，显示时按当前顺序重新编号 ——
+     * 以前把自动名存下来，删一条再加一条就会出现两个「接口 2」。
+     */
+    private static String normalizeName(String name) {
+        if (name == null) return "";
+        String value = name.trim();
+        if (value.matches("接口\\s*\\d*")) return "";
+        return value;
     }
 
-    public static void putFont(@Nullable ExternalFont.Item font) {
-        Prefers.put("danmaku_font", font == null ? "" : font.storageKey());
+    public static void removeApi(int index) {
+        List<ApiItem> list = getApiList();
+        if (index < 0 || index >= list.size()) return;
+        list.remove(index);
+        saveApiList(list);
     }
 
-    @Nullable
-    private static Typeface getTypeface() {
-        return ExternalFont.getTypeface(getFont());
+    public static class ApiItem {
+
+        public String name;
+        public String url;
+
+        public ApiItem(String name, String url) {
+            this.name = name;
+            this.url = url;
+        }
     }
 
-    public static int getStyleMode() {
-        return Prefers.getInt("danmaku_style_mode", DanmakuConfig.STYLE_STROKE);
+    public static String getDandanAppId() {
+        return Prefers.getString("danmaku_dandan_id", "dandanplay");
     }
 
-    public static void putStyleMode(int value) {
-        Prefers.put("danmaku_style_mode", value);
+    public static String getDandanSecret() {
+        return Prefers.getString("danmaku_dandan_secret", "dandanplay");
     }
 
     public static int getColorMode() {
-        return Prefers.getInt("danmaku_color_mode", DanmakuConfig.COLOR_MODE_DEFAULT);
+        return Math.clamp(Prefers.getInt("danmaku_color_mode", 0), 0, 3);
     }
 
-    public static void putColorMode(int value) {
-        Prefers.put("danmaku_color_mode", value);
+    public static void putColorMode(int mode) {
+        Prefers.put("danmaku_color_mode", Math.clamp(mode, 0, 3));
     }
 
-    public static float getShadowTransparency() {
-        return Math.clamp(Prefers.getFloat("danmaku_shadow_transparency", 0.1f), MIN_TRANSPARENCY, MAX_TRANSPARENCY);
+    public static int getColor() {
+        return Prefers.getInt("danmaku_color", 0xFFFFFFFF);
     }
 
-    public static void putShadowTransparency(float value) {
-        Prefers.put("danmaku_shadow_transparency", Math.clamp(value, MIN_TRANSPARENCY, MAX_TRANSPARENCY));
+    public static void putColor(int color) {
+        Prefers.put("danmaku_color", color);
     }
 
-    public static float getStrokeWidthMultiplier() {
-        return Math.clamp(Prefers.getFloat("danmaku_stroke_width_multiplier", 0.12f), MIN_STROKE_WIDTH_MULTIPLIER, MAX_STROKE_WIDTH_MULTIPLIER);
+    public static int getTextSize() {
+        return Math.clamp(Prefers.getInt("danmaku_text_size", 18), 10, 40);
     }
 
-    public static void putStrokeWidthMultiplier(float value) {
-        Prefers.put("danmaku_stroke_width_multiplier", Math.clamp(value, MIN_STROKE_WIDTH_MULTIPLIER, MAX_STROKE_WIDTH_MULTIPLIER));
-    }
-
-    public static float getProjectionOffsetX() {
-        return Math.clamp(Prefers.getFloat("danmaku_projection_offset_x", 0.08f), MIN_PROJECTION_OFFSET, MAX_PROJECTION_OFFSET);
-    }
-
-    public static void putProjectionOffsetX(float value) {
-        Prefers.put("danmaku_projection_offset_x", Math.clamp(value, MIN_PROJECTION_OFFSET, MAX_PROJECTION_OFFSET));
-    }
-
-    public static float getProjectionOffsetY() {
-        return Math.clamp(Prefers.getFloat("danmaku_projection_offset_y", 0.08f), MIN_PROJECTION_OFFSET, MAX_PROJECTION_OFFSET);
-    }
-
-    public static void putProjectionOffsetY(float value) {
-        Prefers.put("danmaku_projection_offset_y", Math.clamp(value, MIN_PROJECTION_OFFSET, MAX_PROJECTION_OFFSET));
-    }
-
-    public static float getProjectionTransparency() {
-        return Math.clamp(Prefers.getFloat("danmaku_projection_transparency", 0.2f), MIN_TRANSPARENCY, MAX_TRANSPARENCY);
-    }
-
-    public static void putProjectionTransparency(float value) {
-        Prefers.put("danmaku_projection_transparency", Math.clamp(value, MIN_TRANSPARENCY, MAX_TRANSPARENCY));
-    }
-
-    public static long getDurationMs() {
-        return Math.clamp(Prefers.getLong("danmaku_duration", 8000L), MIN_DURATION_MS, MAX_DURATION_MS);
-    }
-
-    public static void putDurationMs(long value) {
-        Prefers.put("danmaku_duration", Math.clamp(value, MIN_DURATION_MS, MAX_DURATION_MS));
-    }
-
-    public static long getFixedDurationMs() {
-        return Math.clamp(Prefers.getLong("danmaku_fixed_duration", 5000L), MIN_FIXED_DURATION_MS, MAX_FIXED_DURATION_MS);
-    }
-
-    public static void putFixedDurationMs(long value) {
-        Prefers.put("danmaku_fixed_duration", Math.clamp(value, MIN_FIXED_DURATION_MS, MAX_FIXED_DURATION_MS));
-    }
-
-    public static int getMaxOnScreen() {
-        return Math.clamp(Prefers.getInt("danmaku_max_on_screen", 150), MIN_MAX_ON_SCREEN, MAX_MAX_ON_SCREEN);
-    }
-
-    public static void putMaxOnScreen(int value) {
-        Prefers.put("danmaku_max_on_screen", Math.clamp(value, MIN_MAX_ON_SCREEN, MAX_MAX_ON_SCREEN));
-    }
-
-    public static float getScrollAreaRatio() {
-        return Math.clamp(Prefers.getFloat("danmaku_scroll_area_ratio", 0.5f), MIN_SCROLL_AREA_RATIO, MAX_SCROLL_AREA_RATIO);
-    }
-
-    public static void putScrollAreaRatio(float value) {
-        Prefers.put("danmaku_scroll_area_ratio", Math.clamp(value, MIN_SCROLL_AREA_RATIO, MAX_SCROLL_AREA_RATIO));
-    }
-
-    public static int getMaxScrollLines() {
-        return Math.clamp(Prefers.getInt("danmaku_max_scroll_lines", 0), MIN_MAX_SCROLL_LINES, MAX_MAX_SCROLL_LINES);
-    }
-
-    public static void putMaxScrollLines(int value) {
-        Prefers.put("danmaku_max_scroll_lines", Math.clamp(value, MIN_MAX_SCROLL_LINES, MAX_MAX_SCROLL_LINES));
-    }
-
-    public static int getMaxTopLines() {
-        return Math.clamp(Prefers.getInt("danmaku_max_top_lines", 0), MIN_MAX_FIXED_LINES, MAX_MAX_FIXED_LINES);
-    }
-
-    public static void putMaxTopLines(int value) {
-        Prefers.put("danmaku_max_top_lines", Math.clamp(value, MIN_MAX_FIXED_LINES, MAX_MAX_FIXED_LINES));
-    }
-
-    public static int getMaxBottomLines() {
-        return Math.clamp(Prefers.getInt("danmaku_max_bottom_lines", 0), MIN_MAX_FIXED_LINES, MAX_MAX_FIXED_LINES);
-    }
-
-    public static void putMaxBottomLines(int value) {
-        Prefers.put("danmaku_max_bottom_lines", Math.clamp(value, MIN_MAX_FIXED_LINES, MAX_MAX_FIXED_LINES));
+    public static void putTextSize(int size) {
+        Prefers.put("danmaku_text_size", Math.clamp(size, 10, 40));
     }
 
     public static float getLineSpacing() {
-        return Math.clamp(Prefers.getFloat("danmaku_line_spacing", 1.4f), MIN_LINE_SPACING, MAX_LINE_SPACING);
+        return Math.clamp(Prefers.getFloat("danmaku_line_spacing", 1.0f), 0.8f, 2.0f);
     }
 
-    public static void putLineSpacing(float value) {
-        Prefers.put("danmaku_line_spacing", Math.clamp(value, MIN_LINE_SPACING, MAX_LINE_SPACING));
+    public static void putLineSpacing(float spacing) {
+        Prefers.put("danmaku_line_spacing", (double) Math.clamp(spacing, 0.8f, 2.0f));
     }
 
-    public static float getScrollGapRatio() {
-        return Math.clamp(Prefers.getFloat("danmaku_scroll_gap_ratio", 0f), MIN_SCROLL_GAP_RATIO, MAX_SCROLL_GAP_RATIO);
+    public static int getAlpha() {
+        return Math.clamp(Prefers.getInt("danmaku_alpha", 100), 10, 100);
     }
 
-    public static void putScrollGapRatio(float value) {
-        Prefers.put("danmaku_scroll_gap_ratio", Math.clamp(value, MIN_SCROLL_GAP_RATIO, MAX_SCROLL_GAP_RATIO));
+    public static void putAlpha(int alpha) {
+        Prefers.put("danmaku_alpha", Math.clamp(alpha, 10, 100));
     }
 
-    public static boolean isShowScroll() {
-        return Prefers.getBoolean("danmaku_show_scroll", true);
+    public static float getSpeed() {
+        return Math.clamp(Prefers.getFloat("danmaku_speed", 0.7f), 0.3f, 2.0f);
     }
 
-    public static void putShowScroll(boolean value) {
-        Prefers.put("danmaku_show_scroll", value);
+    public static void putSpeed(float speed) {
+        Prefers.put("danmaku_speed", (double) Math.clamp(speed, 0.3f, 2.0f));
     }
 
-    public static boolean isShowTop() {
-        return Prefers.getBoolean("danmaku_show_top", true);
+    public static int getArea() {
+        return Math.clamp(Prefers.getInt("danmaku_area", 50), 10, 100);
     }
 
-    public static void putShowTop(boolean value) {
-        Prefers.put("danmaku_show_top", value);
+    public static void putArea(int area) {
+        Prefers.put("danmaku_area", Math.clamp(area, 10, 100));
     }
 
-    public static boolean isShowBottom() {
-        return Prefers.getBoolean("danmaku_show_bottom", true);
+    public static int getFps() {
+        return Math.clamp(Prefers.getInt("danmaku_fps", 60), 15, 120);
     }
 
-    public static void putShowBottom(boolean value) {
-        Prefers.put("danmaku_show_bottom", value);
+    public static void putFps(int fps) {
+        Prefers.put("danmaku_fps", Math.clamp(fps, 15, 120));
     }
 
-    public static boolean isShowReverse() {
-        return Prefers.getBoolean("danmaku_show_reverse", true);
+    public static boolean isFollowSpeed() {
+        return Prefers.getBoolean("danmaku_follow_speed", true);
     }
 
-    public static void putShowReverse(boolean value) {
-        Prefers.put("danmaku_show_reverse", value);
+    public static void putFollowSpeed(boolean follow) {
+        Prefers.put("danmaku_follow_speed", follow);
     }
 
-    public static boolean isShowPositioned() {
-        return Prefers.getBoolean("danmaku_show_positioned", true);
+    /** 最近一次自动加载弹幕用的片名/集数：弹幕设置面板「检测」时拿真实片名去试接口，比写死的样例更准。 */
+    public static void putLastQuery(String name, String episode) {
+        Prefers.put("danmaku_last_name", name == null ? "" : name);
+        Prefers.put("danmaku_last_episode", episode == null ? "" : episode);
     }
 
-    public static void putShowPositioned(boolean value) {
-        Prefers.put("danmaku_show_positioned", value);
+    public static String getLastName() {
+        return Prefers.getString("danmaku_last_name", "");
     }
 
-    public static boolean isShowSubtitle() {
-        return Prefers.getBoolean("danmaku_show_subtitle", true);
+    public static String getLastEpisode() {
+        return Prefers.getString("danmaku_last_episode", "");
     }
 
-    public static void putShowSubtitle(boolean value) {
-        Prefers.put("danmaku_show_subtitle", value);
+    public static void reset() {
+        putColorMode(0);
+        putColor(0xFFFFFFFF);
+        putTextSize(18);
+        putLineSpacing(1.0f);
+        putAlpha(100);
+        putSpeed(0.7f);
+        putArea(50);
+        putFps(60);
+        putFollowSpeed(true);
     }
 
-    public static boolean isShowSpecial() {
-        return Prefers.getBoolean("danmaku_show_special", true);
+    public static String colorModeName() {
+        return switch (getColorMode()) {
+            case COLOR_RANDOM -> "随机";
+            case COLOR_FIXED -> "固定颜色";
+            case COLOR_GRADIENT -> "渐变色";
+            default -> "默认";
+        };
     }
 
-    public static void putShowSpecial(boolean value) {
-        Prefers.put("danmaku_show_special", value);
-    }
-
-    public static String getEffectiveApiUrl() {
-        String userUrl = getApiUrl();
-        if (!TextUtils.isEmpty(userUrl)) return userUrl;
-        return VodConfig.get().getConfig().getDanmaku();
-    }
-
-    public static void resetAppearance() {
-        DanmakuConfig config = DanmakuConfig.DEFAULT;
-        putTextScale(config.textScale);
-        putTransparency(config.transparency);
-        putTextBold(config.textBold);
-        putFont(null);
-        putStyleMode(config.styleMode);
-        putShadowTransparency(config.shadowTransparency);
-        putStrokeWidthMultiplier(config.strokeWidthMultiplier);
-        putProjectionOffsetX(config.projectionOffsetXMultiplier);
-        putProjectionOffsetY(config.projectionOffsetYMultiplier);
-        putProjectionTransparency(config.projectionTransparency);
-        putColorMode(config.colorMode);
-    }
-
-    public static void resetTiming() {
-        DanmakuConfig config = DanmakuConfig.DEFAULT;
-        putDurationMs(config.durationMs);
-        putFixedDurationMs(config.fixedDurationMs);
-    }
-
-    public static void resetDensity() {
-        DanmakuConfig config = DanmakuConfig.DEFAULT;
-        putMaxOnScreen(config.maxOnScreen);
-        putScrollAreaRatio(config.scrollAreaRatio);
-        putScrollGapRatio(config.scrollGapRatio);
-        putLineSpacing(config.lineSpacing);
-        putMaxScrollLines(config.maxScrollLines);
-        putMaxTopLines(config.maxTopLines);
-        putMaxBottomLines(config.maxBottomLines);
-    }
-
-    public static void resetDisplay() {
-        DanmakuConfig config = DanmakuConfig.DEFAULT;
-        putShowScroll(config.showScroll);
-        putShowTop(config.showTop);
-        putShowBottom(config.showBottom);
-        putShowReverse(config.showReverse);
-        putShowPositioned(config.showPositioned);
-        putShowSubtitle(config.showSubtitle);
-        putShowSpecial(config.showSpecial);
-    }
-
-    public static DanmakuConfig getConfig() {
-        return new DanmakuConfig.Builder()
-                .setTextScale(getTextScale())
-                .setTransparency(getTransparency())
-                .setTextBold(isTextBold())
-                .setTypeface(getTypeface())
-                .setStyleMode(getStyleMode())
-                .setShadowTransparency(getShadowTransparency())
-                .setStrokeWidthMultiplier(getStrokeWidthMultiplier())
-                .setProjectionOffsetXMultiplier(getProjectionOffsetX())
-                .setProjectionOffsetYMultiplier(getProjectionOffsetY())
-                .setProjectionTransparency(getProjectionTransparency())
-                .setColorMode(getColorMode())
-                .setDurationMs(getDurationMs())
-                .setFixedDurationMs(getFixedDurationMs())
-                .setMaxOnScreen(getMaxOnScreen())
-                .setScrollAreaRatio(getScrollAreaRatio())
-                .setScrollGapRatio(getScrollGapRatio())
-                .setLineSpacing(getLineSpacing())
-                .setMaxScrollLines(getMaxScrollLines())
-                .setMaxTopLines(getMaxTopLines())
-                .setMaxBottomLines(getMaxBottomLines())
-                .setShowScroll(isShowScroll())
-                .setShowTop(isShowTop())
-                .setShowBottom(isShowBottom())
-                .setShowReverse(isShowReverse())
-                .setShowPositioned(isShowPositioned())
-                .setShowSubtitle(isShowSubtitle())
-                .setShowSpecial(isShowSpecial())
-                .build();
+    /** 简短描述：自动开 → 自动采集；关 → 用填写的 N 个搜索接口。 */
+    public static String apiLabel() {
+        if (isAuto()) return "自动采集（搜索接口 + 弹弹Play）";
+        int count = getApiList().size();
+        return count == 0 ? "未设置搜索接口" : "搜索接口 × " + count;
     }
 }

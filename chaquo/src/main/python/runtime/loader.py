@@ -395,8 +395,11 @@ class Runtime:
         name = self.entry if name is None else self._name(name)
         module = self.load_module(name)
         cls = getattr(module, "Spider", None)
-        if not isinstance(cls, type) or cls is Spider or not issubclass(cls, Spider):
+        if not isinstance(cls, type) or cls is Spider:
             raise TypeError("Python source must export a Spider subclass")
+        if not issubclass(cls, Spider):
+            # 兼容 CMS 里没写基类、或写了自己基类的 Spider
+            cls = type("Spider", (cls, Spider), {})
         cls.runtime = self
         cls.siteKey = self.site_key
         return self.bind(cls())

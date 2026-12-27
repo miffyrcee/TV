@@ -3,6 +3,7 @@ package com.fongmi.android.tv.ui.fragment;
 import android.app.Activity;
 import android.os.Bundle;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
@@ -80,6 +81,24 @@ public class CollectFragment extends BaseFragment implements CustomScroller.Call
         mBinding.recycler.addOnScrollListener(mScroller = new CustomScroller(this));
         mBinding.recycler.setHeader(getActivity(), R.id.result, R.id.recycler);
         mBinding.recycler.setVerticalSpacing(ResUtil.dp2px(16));
+        // 结果网格最左列按左键：焦点回到左侧站点列
+        mBinding.recycler.setOnKeyListener((view, keyCode, event) -> {
+            if (event.getAction() != android.view.KeyEvent.ACTION_DOWN || keyCode != android.view.KeyEvent.KEYCODE_DPAD_LEFT) return false;
+            View focused = view.findFocus();
+            if (focused == null) return false;
+            boolean leftmost = true;
+            for (int i = 0; i < mBinding.recycler.getChildCount(); i++) {
+                View child = mBinding.recycler.getChildAt(i);
+                if (child == focused || child.getTop() != focused.getTop()) continue;
+                if (child.getLeft() < focused.getLeft()) {
+                    leftmost = false;
+                    break;
+                }
+            }
+            if (!leftmost) return false;
+            if (getActivity() instanceof com.fongmi.android.tv.ui.activity.CollectActivity activity) return activity.focusSites();
+            return false;
+        });
     }
 
     private void setViewModel() {
@@ -126,6 +145,8 @@ public class CollectFragment extends BaseFragment implements CustomScroller.Call
             return;
         }
         requireActivity().setResult(Activity.RESULT_OK);
+        // 2.1.2：点进视频时停掉仍在跑的搜索（否则剩余站点的结果还会继续回来、往后台页面里塞卡片，进播放页就卡）
+        if (mViewModel != null) mViewModel.stopSearch();
         if (item.isFolder()) VodActivity.start(requireActivity(), item.getSiteKey(), Result.folder(item));
         else VideoActivity.collect(requireActivity(), item.getSiteKey(), item);
     }

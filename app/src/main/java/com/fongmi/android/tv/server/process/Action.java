@@ -3,6 +3,7 @@ package com.fongmi.android.tv.server.process;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
@@ -45,6 +46,8 @@ public class Action implements Process {
         String param = params.get("do");
         if ("sync".equals(param)) return onSync(params);
         if ("refresh".equals(param)) return onRefresh(params);
+        // 弹幕接口推送要同步回执：非法地址返回 400，网页端才能提示失败而不是「已推送」
+        if ("danmaku_api".equals(param)) return onDanmakuApi(params);
         if (!TextUtils.isEmpty(param)) doJob(param, params);
         return Nano.ok();
     }
@@ -57,7 +60,6 @@ public class Action implements Process {
             case "search" -> onSearch(params);
             case "setting" -> onSetting(params);
             case "control" -> onControl(params);
-            case "danmaku" -> onDanmaku(params);
         }
     }
 
@@ -81,6 +83,23 @@ public class Action implements Process {
         ServerEvent.search(word);
     }
 
+    /** 手机网页「弹幕接口推送」：把填的地址直接写进电视端弹幕搜索接口列表（去重）。 */
+    private Response onDanmakuApi(Map<String, String> params) {
+        String url = params.get("url");
+        if (TextUtils.isEmpty(url)) return Nano.error(Response.Status.BAD_REQUEST, "Missing danmaku API URL");
+        String value = url.trim();
+        if (!value.startsWith("http://") && !value.startsWith("https://")) return Nano.error(Response.Status.BAD_REQUEST, "Danmaku API URL must start with http(s)://");
+        for (com.fongmi.android.tv.setting.DanmakuSetting.ApiItem item : com.fongmi.android.tv.setting.DanmakuSetting.getApiList()) {
+            if (value.equals(item.url)) {
+                App.post(() -> Notify.show(R.string.danmaku_api_pushed));
+                return Nano.ok("DUPLICATE");
+            }
+        }
+        com.fongmi.android.tv.setting.DanmakuSetting.addApi("", value);
+        App.post(() -> Notify.show(R.string.danmaku_api_pushed));
+        return Nano.ok("OK");
+    }
+
     private void onSetting(Map<String, String> params) {
         String text = params.get("text");
         String name = params.get("name");
@@ -101,7 +120,6 @@ public class Action implements Process {
             case "detail" -> RefreshEvent.detail();
             case "player" -> RefreshEvent.player();
             case "category" -> RefreshEvent.category();
-            case "danmaku" -> RefreshEvent.danmaku(path);
             case "subtitle" -> RefreshEvent.subtitle(path);
         }
         return Nano.ok();
@@ -111,28 +129,15 @@ public class Action implements Process {
         String type = params.get("type");
         PlaybackService service = Server.get().getService();
         if (service == null || TextUtils.isEmpty(type)) return;
-        Runnable command = switch (type) {
-            case "play" -> () -> service.player().play();
-            case "pause" -> () -> service.player().pause();
-            case "stop" -> service::dispatchStop;
-            case "prev" -> service::dispatchPrev;
-            case "next" -> service::dispatchNext;
-            case "repeat" -> service::dispatchRepeat;
-            case "replay" -> service::dispatchReplay;
-            default -> null;
-        };
-        if (command == null) return;
-        String key = params.getOrDefault("key", service.getRemoteMediaKey());
-        App.post(() -> {
-            if (service == Server.get().getService() && key.equals(service.getRemoteMediaKey())) command.run();
-        });
-    }
-
-    private void onDanmaku(Map<String, String> params) {
-        String text = params.get("text");
-        PlaybackService service = Server.get().getService();
-        if (service == null || TextUtils.isEmpty(text)) return;
-        App.post(() -> service.player().sendDanmaku(text));
+        switch (type) {
+            case "play" -> App.post(() -> service.player().play());
+            case "pause" -> App.post(() -> service.player().pause());
+            case "stop" -> App.post(service::dispatchStop);
+            case "prev" -> App.post(service::dispatchPrev);
+            case "next" -> App.post(service::dispatchNext);
+            case "repeat" -> App.post(service::dispatchRepeat);
+            case "replay" -> App.post(service::dispatchReplay);
+        }
     }
 
     private void onCast(Map<String, String> params) {

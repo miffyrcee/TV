@@ -36,7 +36,6 @@ import dalvik.system.DexClassLoader;
 
 public enum RuntimeModule {
 
-    PYTHON("python", "Python", "libchaquopy_java.so"),
     NODEJS("nodejs", "Node.js", "libnode.so"),
     QUICKJS("quickjs", "QuickJS", "libquickjs-wrapper.so"),
     THUNDER("thunder", "Thunder", "libxl_thunder_sdk.so"),
@@ -81,7 +80,6 @@ public enum RuntimeModule {
 
     public String getCompatibilityId() {
         return switch (this) {
-            case PYTHON -> "catvod-python-plugin-v4";
             case NODEJS -> "catvod-nodejs-plugin-v3";
             case QUICKJS -> "fongmi-quickjs-ng-0.17-v13";
             case THUNDER -> "catvod-thunder-plugin-v1";
@@ -115,7 +113,14 @@ public enum RuntimeModule {
         return info;
     }
 
+    private static volatile long lastRefresh;
+
     public static void refresh() {
+        // 一次启动里多个 Activity 轮着 onResume，每次 refresh 都要对 8 个模块做 PackageManager IPC 查询；
+        // 5 秒内重复调用直接复用上次结果，避免切入切出页面时卡顿。
+        long now = System.currentTimeMillis();
+        if (now - lastRefresh < 5000) return;
+        lastRefresh = now;
         for (RuntimeModule module : values()) module.refreshPackage();
     }
 
@@ -159,7 +164,6 @@ public enum RuntimeModule {
 
     public String getEntryClass() {
         return switch (this) {
-            case PYTHON -> "com.fongmi.chaquo.RuntimeEntry";
             case NODEJS -> "com.fongmi.nodejs.RuntimeEntry";
             case QUICKJS -> "com.fongmi.quickjs.RuntimeEntry";
             case THUNDER -> "com.xunlei.downloadlib.RuntimeEntry";
@@ -184,8 +188,7 @@ public enum RuntimeModule {
     }
 
     private static RuntimeModule moduleForClass(String name) {
-        if (name.startsWith("com.fongmi.chaquo.") || name.startsWith("com.chaquo.python.")) return PYTHON;
-        if (name.startsWith("com.fongmi.nodejs.")) return NODEJS;
+        // Python / Node.js 运行时已内置进宿主（chaquo、nodejs 模块编入 app），不再走外部模块分派
         if (name.startsWith("com.fongmi.quickjs.") && !name.startsWith("com.fongmi.quickjs.host.")) return QUICKJS;
         if (name.startsWith("com.xunlei.downloadlib.")) return THUNDER;
         return null;
@@ -254,7 +257,6 @@ public enum RuntimeModule {
     }
 
     private String optimizedDirectory(Metadata metadata) throws IOException {
-        if (this == PYTHON) return directory(metadata).getPath();
         if (Build.VERSION.SDK_INT >= 26) return null;
         File directory = new File(Runtime.context().getCodeCacheDir(), "runtimes/" + id + "/" + metadata.abi + "/" + metadata.digest);
         if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) throw new IOException("Unable to create runtime DEX cache");
@@ -262,7 +264,6 @@ public enum RuntimeModule {
     }
 
     private File directory(Metadata metadata) throws IOException {
-        if (this != PYTHON) return nativeDirectory(metadata);
         return new File(Runtime.context().getNoBackupFilesDir(), "runtimes/" + id + "/" + metadata.abi + "/" + versionCode(metadata.info) + "-" + metadata.digest).getCanonicalFile();
     }
 
@@ -271,18 +272,6 @@ public enum RuntimeModule {
     }
 
     private void prepare(Metadata metadata) throws IOException {
-        if (this != PYTHON) return;
-        File directory = directory(metadata);
-        List<Payload> assets = metadata.files.stream().filter(payload -> payload.path.startsWith("assets/") && !isAssetReady(directory, payload)).toList();
-        if (assets.isEmpty()) return;
-        External state = external();
-        if (state.loadedMetadata == metadata && state.assets != null) {
-            extractAssets(state.assets, directory, assets);
-        } else {
-            try (ZipFile apk = new ZipFile(metadata.info.applicationInfo.sourceDir)) {
-                extractAssets(apk, directory, assets);
-            }
-        }
     }
 
     private static boolean isAssetReady(File directory, Payload payload) {
@@ -412,8 +401,7 @@ public enum RuntimeModule {
         if (this == BDJ) return;
         External state = external();
         if (state.loaded != null || state.loadedMetadata != null) return;
-        Metadata metadata = getMetadata();
-        String keep = this != PYTHON || metadata == null ? null : metadata.abi + "/" + directory(metadata).getName();
+        String keep = null;
         File[] abis = new File(Runtime.context().getNoBackupFilesDir(), "runtimes/" + id).listFiles();
         if (abis == null) return;
         for (File abi : abis) cleanAbi(abi, keep);
@@ -585,7 +573,6 @@ public enum RuntimeModule {
             if (!SILERO_ASSETS.contains(payload.path)) throw new IOException("Invalid speech detection asset");
         } else {
             String prefix = switch (this) {
-                case PYTHON -> "assets/chaquopy/";
                 case QUICKJS -> "assets/js/";
                 case NODEJS -> "assets/nodejs/";
                 case OCR -> OCR_MODEL_PREFIX;
@@ -597,7 +584,6 @@ public enum RuntimeModule {
 
     private void verifyRequiredPayloads(HashSet<String> paths, String abi) throws IOException {
         if (this != BDJ) for (String name : libraries()) if (!paths.contains("lib/" + abi + "/" + name)) throw new IOException("Runtime library is missing");
-        if (this == PYTHON) for (String name : List.of("app.imy", "build.json", "bootstrap.imy", "stdlib-common.imy", "stdlib-" + abi + ".imy", "requirements-common.imy", "requirements-" + abi + ".imy", "cacert.pem")) if (!paths.contains("assets/chaquopy/" + name)) throw new IOException("Python asset is missing: " + name);
         if (this == QUICKJS) for (String name : List.of("net.js", "spider.js")) if (!paths.contains("assets/js/lib/" + name)) throw new IOException("QuickJS asset is missing: " + name);
         if (this == NODEJS && !paths.contains("assets/nodejs/bootstrap.js")) throw new IOException("Node.js bootstrap is missing");
         if (this == OCR && paths.stream().noneMatch(path -> path.startsWith(OCR_MODEL_PREFIX))) throw new IOException("OCR models are missing");
@@ -630,7 +616,6 @@ public enum RuntimeModule {
         private boolean ownsClass(String name, RuntimeModule owner) {
             if (owner == module || name.startsWith("j$.") || name.startsWith("com.android.tools.r8.")) return true;
             return switch (module) {
-                case PYTHON -> name.startsWith("kotlin.");
                 case NODEJS -> name.startsWith("fi.iki.elonen.");
                 case QUICKJS -> name.startsWith("org.jsoup.");
                 case OCR -> name.startsWith("com.fongmi.ocr.") || name.startsWith("kotlin.") || name.startsWith("kotlinx.");
@@ -753,7 +738,6 @@ public enum RuntimeModule {
     private String[] libraries() {
         if (this == NEWPIPE) return new String[0];
         if (this == NODEJS) return new String[]{"libnode.so", "libnodebridge.so"};
-        if (this == PYTHON) return new String[]{"libcrypto_python.so", "libssl_python.so", "libsqlite3_python.so", "libcrypto_chaquopy.so", "libssl_chaquopy.so", "libsqlite3_chaquopy.so", "libpython3.10.so", "libpython3.so", "libchaquopy_java.so"};
         if (this == THUNDER) return new String[]{"libxl_stat.so", "libxl_thunder_sdk.so"};
         if (this == MPV) return new String[]{"libmpv.so", "libplayer.so"};
         if (this == SILERO) return new String[]{"libonnxruntime.so", "libonnxruntime4j_jni.so"};

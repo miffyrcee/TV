@@ -26,11 +26,16 @@
             style="@style/Player.Vod"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            app:surface_type="none" />
+            app:surface_type="surface_view" />
 
         <include
             android:id="@+id/widget"
             layout="@layout/view_widget_vod"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <com.fongmi.android.tv.danmaku.DanmakuView
+            android:id="@+id/danmakuView"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 

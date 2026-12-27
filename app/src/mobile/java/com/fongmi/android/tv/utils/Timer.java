@@ -1,9 +1,10 @@
 package com.fongmi.android.tv.utils;
 
+import android.content.Intent;
 import android.os.CountDownTimer;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.event.ActionEvent;
-import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.service.PlaybackService;
 
 import java.util.concurrent.TimeUnit;
@@ -13,7 +14,6 @@ public class Timer {
     private CountDownTimer timer;
     private Callback callback;
     private long tick;
-    private String controlId;
 
     private static class Loader {
         static volatile Timer INSTANCE = new Timer();
@@ -23,8 +23,8 @@ public class Timer {
         return Loader.INSTANCE;
     }
 
-    public boolean isRunning(String controlId) {
-        return this.controlId != null && this.controlId.equals(controlId) && timer != null;
+    public boolean isRunning() {
+        return timer != null;
     }
 
     public void setCallback(Callback callback) {
@@ -35,11 +35,7 @@ public class Timer {
         return tick;
     }
 
-    public void set(long t, String controlId) {
-        if (controlId == null) return;
-        cancel();
-        tick = t;
-        this.controlId = controlId;
+    public void set(long t) {
         timer = new CountDownTimer(t, 1000) {
             @Override
             public void onTick(long tick) {
@@ -60,23 +56,27 @@ public class Timer {
 
     private void onFinish() {
         if (callback != null) callback.onFinish();
-        PlaybackService service = Server.get().getService();
-        if (service != null) service.dispatchControl(controlId, ActionEvent.PAUSE);
-        reset(controlId);
+        if (PlaybackService.isRunning()) sendPause();
+        reset();
     }
 
-    public void delay(String controlId) {
-        if (isRunning(controlId)) set(TimeUnit.MINUTES.toMillis(5) + tick, controlId);
+    private void sendPause() {
+        Intent intent = new Intent(App.get(), PlaybackService.class);
+        intent.setAction(ActionEvent.PAUSE);
+        App.get().startService(intent);
     }
 
-    public void reset(String controlId) {
-        if (!isRunning(controlId)) return;
+    public void delay() {
+        cancel();
+        set(TimeUnit.MINUTES.toMillis(5) + tick);
+    }
+
+    public void reset() {
         tick = 0;
         cancel();
-        this.controlId = null;
     }
 
-    private void cancel() {
+    public void cancel() {
         if (timer != null) timer.cancel();
         timer = null;
     }

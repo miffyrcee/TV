@@ -21,7 +21,10 @@ android {
 }
 
 dependencies {
-    api libs.chaquopy
+    // annotations-java5 与工程自带的 org.jetbrains:annotations 类重复，排除掉
+    api(libs.chaquopy) {
+        exclude group: 'org.jetbrains', module: 'annotations-java5'
+    }
     compileOnly project(':catvod')
     coreLibraryDesugaring libs.desugar
 }

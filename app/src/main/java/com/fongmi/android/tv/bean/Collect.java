@@ -19,7 +19,6 @@ public class Collect implements Parcelable, Diffable<Collect> {
     private List<Vod> list;
     private Site site;
     private int page;
-    private int pageCount;
 
     public Collect(Site site, List<Vod> list) {
         this.site = site;
@@ -31,7 +30,6 @@ public class Collect implements Parcelable, Diffable<Collect> {
         this.list = in.createTypedArrayList(Vod.CREATOR);
         this.site = in.readParcelable(Site.class.getClassLoader());
         this.page = in.readInt();
-        this.pageCount = in.readInt();
     }
 
     public static Collect all() {
@@ -68,14 +66,6 @@ public class Collect implements Parcelable, Diffable<Collect> {
         this.page = page;
     }
 
-    public int getPageCount() {
-        return pageCount;
-    }
-
-    public void setPageCount(int pageCount) {
-        this.pageCount = pageCount;
-    }
-
     @Override
     public boolean equals(@Nullable Object obj) {
         if (this == obj) return true;
@@ -99,7 +89,6 @@ public class Collect implements Parcelable, Diffable<Collect> {
         dest.writeTypedList(this.list);
         dest.writeParcelable(this.site, flags);
         dest.writeInt(this.page);
-        dest.writeInt(this.pageCount);
     }
 
     @Override

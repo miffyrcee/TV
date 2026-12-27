@@ -26,18 +26,6 @@ public class Auth {
         return "Basic " + Base64.encodeToString(userInfo.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
     }
 
-    public static Context captureSmb(String url) {
-        URI origin = uri(url, "smb");
-        if (origin == null || origin.getRawUserInfo() == null) return null;
-        return new Context(origin, null, null, origin.getRawUserInfo());
-    }
-
-    public static Uri stripSmbUserInfo(Uri uri) {
-        if (!"smb".equalsIgnoreCase(uri.getScheme()) || uri.getEncodedUserInfo() == null) return uri;
-        String authority = uri.getEncodedAuthority();
-        return uri.buildUpon().encodedAuthority(authority.substring(authority.lastIndexOf('@') + 1)).build();
-    }
-
     public static Context capture(String sourceUrl, Map<String, String> headers, String responseUrl, String authorization) {
         URI source = httpUri(sourceUrl);
         URI response = httpUri(responseUrl);
@@ -65,25 +53,18 @@ public class Auth {
     }
 
     private static URI httpUri(String url) {
-        return uri(url, "http", "https");
-    }
-
-    private static URI uri(String url, String... schemes) {
         if (url == null) return null;
         try {
             URI uri = URI.create(url);
             if (uri.getHost() == null) return null;
-            for (String scheme : schemes) if (scheme.equalsIgnoreCase(uri.getScheme())) return uri;
-            return null;
+            return "http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()) ? uri : null;
         } catch (IllegalArgumentException e) {
             return null;
         }
     }
 
     private static int port(URI uri) {
-        if (uri.getPort() != -1) return uri.getPort();
-        if ("smb".equalsIgnoreCase(uri.getScheme())) return 445;
-        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+        return uri.getPort() != -1 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     private static boolean sameOrigin(URI first, URI second) {
@@ -106,10 +87,6 @@ public class Auth {
             this.userInfo = userInfo;
         }
 
-        public boolean isSmb() {
-            return origin != null && "smb".equalsIgnoreCase(origin.getScheme());
-        }
-
         public String getUrl(String url, Map<String, String> headers) {
             if ((token == null && userInfo == null) || !accepts(url, headers)) return url;
             Uri uri = Uri.parse(url);
@@ -123,10 +100,6 @@ public class Auth {
 
         private boolean accepts(String url, Map<String, String> headers) {
             if (origin == null || authorization(headers) != null) return false;
-            if (isSmb()) {
-                URI target = uri(url, "smb");
-                return target != null && target.getUserInfo() == null && sameOrigin(origin, target) && origin.getRawPath().equals(target.getRawPath());
-            }
             URI target = httpUri(url);
             return target != null && target.getUserInfo() == null && sameOrigin(origin, target) && Uri.parse(url).getQueryParameter("auth") == null;
         }

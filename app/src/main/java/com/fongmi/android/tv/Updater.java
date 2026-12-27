@@ -62,6 +62,10 @@ public class Updater {
     }
 
     public void start(FragmentActivity activity, boolean force) {
+        return;
+    }
+
+    private void startDisabled(FragmentActivity activity, boolean force) {
         if (!force && !modulesChecked) {
             modulesChecked = true;
             Task.execute(this::checkModules);

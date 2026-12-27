@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+
+    <corners android:radius="24dp" />
+
+    <!-- 透明玻璃底（V4 设计稿）：半透深灰蓝，让壁纸透出来；外框 2dp 白色 28% 高光 -->
+    <solid android:color="#99262632" />
+
+    <stroke
+        android:width="2dp"
+        android:color="#47FFFFFF" />
+
+</shape>

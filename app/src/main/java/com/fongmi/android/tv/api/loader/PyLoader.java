@@ -1,9 +1,9 @@
 package com.fongmi.android.tv.api.loader;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.chaquo.RuntimeEntry;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.runtime.PythonRuntime;
-import com.github.catvod.utils.RuntimeModule;
 
 import java.util.Map;
 
@@ -13,7 +13,8 @@ public class PyLoader extends SpiderLoader {
     private volatile String recent;
 
     public PyLoader() {
-        this(RuntimeModule.PYTHON.entry(PythonRuntime.class));
+        // Python 运行时已内置，直接用工程内的 RuntimeEntry，不需要外部模块
+        this(new RuntimeEntry());
     }
 
     PyLoader(PyLoader previous) {

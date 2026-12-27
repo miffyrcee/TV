@@ -3,7 +3,6 @@ package com.fongmi.android.tv.api.loader;
 import android.os.CancellationSignal;
 
 import com.fongmi.android.tv.App;
-import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.net.Download;
@@ -133,17 +132,14 @@ public final class SpiderTestSession implements AutoCloseable {
         return url.startsWith(PREVIEW);
     }
 
-    public static Result previewResult(String url) {
+    public static String previewResult(String url) {
         String[] parts = url.substring(PREVIEW.length()).split("/", 2);
         State current = parts.length == 2 ? sessions.get(PREFIX + parts[0]) : null;
         if (current == null) throw new IllegalStateException("Crawler preview expired. Send it again from the test page.");
         synchronized (current) {
             current.requireOpen();
             if (!parts[1].equals(current.previewId)) throw new IllegalStateException("Crawler preview was replaced. Send it again from the test page.");
-            Result result = Result.fromJson(current.preview);
-            result.getUrl().captureSmbAuth();
-            result.bindPlaybackReporter(current.spider, current::reportPlayback);
-            return result;
+            return current.preview;
         }
     }
 
@@ -291,17 +287,6 @@ public final class SpiderTestSession implements AutoCloseable {
             if (closed) throw new CancellationException("Crawler test session has ended");
         }
 
-        String reportPlayback(String action) throws Exception {
-            begin();
-            try {
-                String response = spider.action(action);
-                requireOpen();
-                return response;
-            } finally {
-                end();
-            }
-        }
-
         Object finishCall(Object result) {
             try {
                 requireOpen();
@@ -338,7 +323,6 @@ public final class SpiderTestSession implements AutoCloseable {
             if (api.startsWith("csp_")) {
                 created = JarLoader.newSpider(key, api, dex);
             } else if (python) {
-                RuntimeModule.PYTHON.require();
                 created = new PyLoader().newSpider(key, api);
             } else {
                 created = createJavaScript(api, dex);

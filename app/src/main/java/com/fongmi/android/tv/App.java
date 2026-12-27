@@ -15,13 +15,11 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
-import androidx.media3.exoplayer.iso.BdjRuntime;
-import androidx.media3.mpvplayer.MpvLibrary;
 
-import com.fongmi.android.tv.player.mpv.MpvUtil;
 import com.fongmi.android.tv.receiver.RuntimeReceiver;
 import com.fongmi.android.tv.ui.dialog.SpiderDialog;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.AppIconSwitcher;
 import com.fongmi.android.tv.utils.RuntimeInstaller;
 import com.fongmi.hook.Hook;
 import com.github.catvod.Runtime;
@@ -30,7 +28,7 @@ import com.google.gson.Gson;
 
 import java.io.IOException;
 
-public class App extends Application implements Application.ActivityLifecycleCallbacks, BdjRuntime.Provider {
+public class App extends Application implements Application.ActivityLifecycleCallbacks {
 
     private static volatile App instance;
 
@@ -46,11 +44,6 @@ public class App extends Application implements Application.ActivityLifecycleCal
         gson = new Gson();
         time = System.currentTimeMillis();
         handler = HandlerCompat.createAsync(Looper.getMainLooper());
-    }
-
-    @Override
-    public String getBdjRuntimePackageName() {
-        return RuntimeModule.BDJ.getPackageName();
     }
 
     public static App get() {
@@ -108,10 +101,10 @@ public class App extends Application implements Application.ActivityLifecycleCal
     }
 
     private void initRuntime() {
-        MpvLibrary.setLibraryLoader(MpvUtil::loadRuntime);
         RuntimeModule.refresh();
         cleanRuntime();
         RuntimeReceiver.register(this);
+        AppIconSwitcher.apply();
     }
 
     private void cleanRuntime() {
@@ -148,9 +141,9 @@ public class App extends Application implements Application.ActivityLifecycleCal
     @Override
     public void onActivityResumed(@NonNull Activity activity) {
         if (activity != activity()) this.activity = activity;
-        RuntimeModule.refresh();
         RuntimeInstaller.resumeUpdate(activity);
-        Updater.get().notifyModules();
+        // RuntimeModule.refresh 自带 5 秒节流，这里放到主线程空闲时再跑，别影响页面显示
+        get().handler.post(() -> RuntimeModule.refresh());
     }
 
     @Override

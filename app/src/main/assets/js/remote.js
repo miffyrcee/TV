@@ -109,16 +109,10 @@ class RemoteControl {
         }
         const timeout = setTimeout(() => controller.abort(), 5000);
         try {
-            const options = { method: type ? 'POST' : 'GET', cache: 'no-store', signal: controller.signal };
-            if (type) {
-                const params = new URLSearchParams({ type, key: this.state.mediaKey });
-                if (type === 'seek') params.set('position', value);
-                if (type === 'speed') params.set('speed', value);
-                options.headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-                options.body = params.toString();
-            }
-            const response = await fetch('/remote', options);
-            if (!response.ok && !(type && response.status === 409)) throw new Error('Playback request failed');
+            const params = type === 'seek' ? { type, position: value } : type === 'speed' ? { type, speed: value } : { type };
+            const options = type ? { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() } : { method: 'GET' };
+            const response = await fetch('/remote', { ...options, cache: 'no-store', signal: controller.signal });
+            if (!response.ok) throw new Error('Playback request failed');
             const body = readRemoteState(await response.json());
             if (generation === this.generation) { this.state = body; this.stale = false; }
         } catch (error) {
@@ -159,7 +153,7 @@ function initRemote() {
     const danmakuUpload = document.getElementById('danmaku_upload');
     const danmakuUploader = document.getElementById('danmaku_uploader');
     const seeks = [[document.getElementById('remote_back30'), -30000], [document.getElementById('remote_back10'), -10000], [document.getElementById('remote_forward10'), 10000], [document.getElementById('remote_forward30'), 30000]];
-    let seek = null;
+    let seekPosition = null;
     let applying = false;
     const clearArtwork = () => {
         artwork.hidden = true;
@@ -168,8 +162,7 @@ function initRemote() {
     };
     const renderProgress = () => {
         const total = control.state.duration || 0;
-        const preview = seek && seek.key === control.state.mediaKey ? seek.position : null;
-        const position = Math.min(preview ?? control.state.position ?? 0, total);
+        const position = Math.min(seekPosition ?? control.state.position ?? 0, total);
         if (Number(progress.max) !== (total || 1)) progress.max = String(total || 1);
         if (Number(progress.value) !== position) progress.value = String(position);
         const fill = (total ? position / total * 100 : 0) + '%';
@@ -213,7 +206,7 @@ function initRemote() {
         else if (!source && card.dataset.artwork !== 'empty') clearArtwork();
         document.getElementById('remote_progress').hidden = !state.active || state.live || !state.duration;
         if (progress.getAttribute('aria-label') !== t('remoteProgress')) progress.setAttribute('aria-label', t('remoteProgress'));
-        if (seek && (!state.active || !state.canSeek || control.error)) seek.position = null;
+        if (!state.active || !state.canSeek || control.error) seekPosition = null;
         renderProgress();
         const playing = String(control.visible && !control.stale && !!state.active && state.state === 3 && state.playWhenReady && !state.live && state.duration > 0 && !control.error);
         if (track.dataset.playing !== playing) track.dataset.playing = playing;
@@ -321,26 +314,17 @@ function initRemote() {
     }
     document.addEventListener('uploadchange', () => control.update());
     const commitSeek = async () => {
-        if (!seek || progress.disabled) return;
-        if (seek.position === null || seek.key !== control.state.mediaKey) {
-            seek = null;
-            renderProgress();
-            return;
-        }
-        const request = control.request('seek', seek.position);
+        if (seekPosition === null || progress.disabled) return;
+        const request = control.request('seek', Number(progress.value));
         const generation = control.generation;
         await request;
         if (generation !== control.generation) return;
-        seek = null;
+        seekPosition = null;
         control.update();
     };
-    progress.addEventListener('pointerdown', () => {
-        if (!progress.disabled) seek = { key: control.state.mediaKey, position: null };
-    });
     progress.addEventListener('input', () => {
         if (progress.disabled) return;
-        seek ??= { key: control.state.mediaKey, position: null };
-        seek.position = Number(progress.value);
+        seekPosition = Number(progress.value);
         renderProgress();
     });
     progress.addEventListener('change', commitSeek);
@@ -348,24 +332,24 @@ function initRemote() {
         if (progress.disabled || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
         event.preventDefault();
         const delta = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -5000 : 5000;
-        seek = { key: control.state.mediaKey, position: Math.max(0, Math.min(Number(progress.max), Number(progress.value) + delta)) };
+        seekPosition = Math.max(0, Math.min(Number(progress.max), Number(progress.value) + delta));
         renderProgress();
         commitSeek();
     });
     for (const event of ['pointercancel', 'blur']) progress.addEventListener(event, () => {
         if (control.command === 'seek') return;
-        seek = null;
+        seekPosition = null;
         renderProgress();
     });
     const updateVisibility = () => {
         const visible = !document.hidden && (panel.classList.contains('active') || mediaPanel.classList.contains('active'));
-        if (!visible) seek = null;
+        if (!visible) seekPosition = null;
         control.setVisible(visible);
     };
     document.addEventListener('panelchange', updateVisibility);
     document.addEventListener('visibilitychange', updateVisibility);
-    window.addEventListener('pagehide', () => { seek = null; control.setVisible(false); });
-    const refresh = () => { updateVisibility(); seek = null; control.refresh(); };
+    window.addEventListener('pagehide', () => { seekPosition = null; control.setVisible(false); });
+    const refresh = () => { updateVisibility(); seekPosition = null; control.refresh(); };
     window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);

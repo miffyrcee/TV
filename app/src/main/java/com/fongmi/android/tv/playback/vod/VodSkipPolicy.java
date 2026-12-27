@@ -12,14 +12,11 @@ final class VodSkipPolicy {
     }
 
     static long startPositionMs(History history, Result result, long resumePositionMs) {
-        long position = Math.max(openingPositionMs(history, result), resumePositionMs);
-        return result.hasPosition() ? Math.max(position, result.getPosition()) : position;
-    }
-
-    static long openingPositionMs(History history, Result result) {
         long opening = history == null ? C.TIME_UNSET : history.getOpening();
-        if (!History.isAutoSkip(opening)) return opening;
-        long position = C.TIME_UNSET;
+        boolean autoSkip = History.isAutoSkip(opening);
+        long position = Math.max(autoSkip ? C.TIME_UNSET : opening, resumePositionMs);
+        if (result.hasPosition()) position = Math.max(position, result.getPosition());
+        if (!autoSkip) return position;
         for (SkipSegment segment : result.getSkipSegments()) if (segment != null && segment.isOpening() && segment.isValid() && segment.getStart() == 0) position = Math.max(position, segment.getEnd());
         return position;
     }

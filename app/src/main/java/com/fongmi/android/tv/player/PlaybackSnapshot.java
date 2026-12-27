@@ -2,6 +2,7 @@ package com.fongmi.android.tv.player;
 
 import android.os.Looper;
 
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
@@ -63,7 +64,7 @@ public record PlaybackSnapshot(boolean released, String url, String key, MediaMe
         MediaMetadata playingMetadata = item == null ? MediaMetadata.EMPTY : item.mediaMetadata;
         boolean timeshift = player.getTimeshift().isActive();
         long position = timeshift ? player.getPosition() : readable ? current.getCurrentPosition() : 0;
-        long duration = timeshift || readable ? player.getDuration() : player.getOriginalDurationMs();
+        long duration = timeshift || readable ? player.getDuration() : C.TIME_UNSET;
         return new PlaybackSnapshot(false, url, key, metadata, playingMetadata, position, duration, current.getPlaybackParameters().speed, state(current));
     }
 

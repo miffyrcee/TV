@@ -26,6 +26,10 @@
 # Kotlin
 -keep class kotlin.** { *; }
 
+# JUPnP
+-dontwarn org.jupnp.**
+-keep class org.jupnp.** { *; }
+
 # Nano
 -keep class fi.iki.elonen.** { *; }
 

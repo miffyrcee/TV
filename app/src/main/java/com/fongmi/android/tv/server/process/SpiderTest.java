@@ -126,7 +126,7 @@ public final class SpiderTest implements Process, AutoCloseable {
     private static JSONObject formatPython(JSONObject body) throws Exception {
         String text = body.getString("text");
         if (text.getBytes(StandardCharsets.UTF_8).length > SpiderSource.MAX_BYTES) throw new IllegalArgumentException("Source exceeds 2 MiB");
-        return new JSONObject().put("text", RuntimeModule.PYTHON.entry(PythonRuntime.class).format(text));
+        return new JSONObject().put("text", new com.fongmi.chaquo.RuntimeEntry().format(text));
     }
 
     private synchronized JSONObject create() throws Exception {

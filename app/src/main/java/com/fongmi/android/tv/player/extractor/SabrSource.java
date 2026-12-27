@@ -2,7 +2,6 @@ package com.fongmi.android.tv.player.extractor;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
-import androidx.media3.common.Format;
 
 import com.github.catvod.runtime.NewPipeRuntime.Audio;
 import com.github.catvod.runtime.NewPipeRuntime.Factory;
@@ -50,18 +49,6 @@ public record SabrSource(String videoId, long durationSeconds, List<Audio> audio
     public String videoUrl(int index) {
         String url = trackUrl(videos.get(index).track().id());
         return index == 0 ? url : url + "/video/" + index;
-    }
-
-    public Format audioFormat(int index) {
-        return withDefaultSelection(YouTube.buildAudioFormat(audios.get(index)), index);
-    }
-
-    public Format videoFormat(int index) {
-        return withDefaultSelection(YouTube.buildVideoFormat(videos.get(index)), index);
-    }
-
-    private Format withDefaultSelection(Format format, int index) {
-        return index == 0 ? format.buildUpon().setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build() : format;
     }
 
     private String trackUrl(int itag) {

@@ -4,15 +4,8 @@ import static androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL;
 import static androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT;
 import static androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
 
-import android.content.SharedPreferences;
-
-import androidx.annotation.Nullable;
-import androidx.media3.common.C;
-import androidx.media3.common.DecoderMode;
-import androidx.media3.mpvplayer.MpvDecoderMode;
 
 import com.github.catvod.utils.Prefers;
-import com.github.catvod.utils.RuntimeModule;
 
 public class PlayerSetting {
 
@@ -28,11 +21,11 @@ public class PlayerSetting {
     private static final int MAX_BACKGROUND = 2;
 
     public static int getEngine() {
-        return Math.clamp(Prefers.getInt("player_engine", ENGINE_EXO), ENGINE_EXO, getEngineCount() - 1);
+        return ENGINE_EXO;
     }
 
     public static int getEngineCount() {
-        return RuntimeModule.MPV.isInstalled() ? ENGINE_MPV + 1 : ENGINE_EXO + 1;
+        return ENGINE_EXO + 1;
     }
 
     public static void putEngine(int engine) {
@@ -46,50 +39,6 @@ public class PlayerSetting {
 
     public static boolean isMpv() {
         return getEngine() == ENGINE_MPV;
-    }
-
-    public static DecoderMode getDecoderMode(int engine, @C.TrackType int trackType) {
-        String key = getDecoderModeKey(engine, trackType);
-        if (key == null) return DecoderMode.AUTO;
-        String value = Prefers.getString(key);
-        for (DecoderMode mode : DecoderMode.values()) if (mode.name().equals(value) && isDecoderModeSupported(engine, trackType, mode)) return mode;
-        return DecoderMode.AUTO;
-    }
-
-    public static void putDecoderMode(int engine, @C.TrackType int trackType, DecoderMode mode) {
-        String key = getDecoderModeKey(engine, trackType);
-        if (key == null || !isDecoderModeSupported(engine, trackType, mode)) return;
-        Prefers.getPrefers().edit().putString(key, mode.name()).remove(key + "_name").apply();
-    }
-
-    public static String getPreferredDecoderName(int engine, @C.TrackType int trackType) {
-        String key = getDecoderModeKey(engine, trackType);
-        if (key == null || getDecoderMode(engine, trackType) != DecoderMode.AUTO) return "";
-        return Prefers.getString(key + "_name");
-    }
-
-    public static void putPreferredDecoderName(int engine, @C.TrackType int trackType, String name) {
-        String key = getDecoderModeKey(engine, trackType);
-        if (key == null) return;
-        SharedPreferences.Editor editor = Prefers.getPrefers().edit().putString(key + "_name", name);
-        if (!name.isEmpty()) editor.putString(key, DecoderMode.AUTO.name());
-        editor.apply();
-    }
-
-    @Nullable
-    private static String getDecoderModeKey(int engine, @C.TrackType int trackType) {
-        if (engine != ENGINE_EXO && engine != ENGINE_MPV) return null;
-        boolean mpv = engine == ENGINE_MPV;
-        return switch (trackType) {
-            case C.TRACK_TYPE_AUDIO -> mpv ? "decode_mpv_audio_mode" : "decode_exo_audio_mode";
-            case C.TRACK_TYPE_VIDEO -> mpv ? "decode_mpv_video_mode" : "decode_exo_video_mode";
-            default -> null;
-        };
-    }
-
-    private static boolean isDecoderModeSupported(int engine, @C.TrackType int trackType, DecoderMode mode) {
-        if (engine == ENGINE_MPV) return MpvDecoderMode.getSupportedModes(trackType).contains(mode);
-        return androidx.media3.exoplayer.DecoderMode.getSupportedModes(trackType).contains(mode);
     }
 
     public static boolean isDebug() {

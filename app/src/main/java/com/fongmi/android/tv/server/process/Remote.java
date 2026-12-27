@@ -49,7 +49,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -107,7 +106,7 @@ public class Remote implements Process {
         float speed = control && type.equals("speed") ? speedValue(session.getParms().get("speed")) : 1;
         if (!Float.isFinite(speed) || speed < SpeedSetting.MIN || speed > SpeedSetting.MAX) return response(Status.BAD_REQUEST, "Invalid playback speed");
         String mediaKey = session.getParms().get("key");
-        if ((control || media) && (mediaKey == null || !mediaKey.matches("[0-9a-f]{32}"))) return response(Status.BAD_REQUEST, "Invalid playback key");
+        if (media && (mediaKey == null || !mediaKey.matches("[0-9a-f]{32}"))) return response(Status.BAD_REQUEST, "Invalid playback key");
         Sub sub;
         Danmaku comments;
         try {
@@ -123,12 +122,12 @@ public class Remote implements Process {
                 return response(Status.OK, "{\"accepted\":true,\"holding\":" + holding + "}");
             }
             PlaybackService service = Server.get().getService();
-            if ((control || media) && (service == null || !service.hasRemotePlayback() || !mediaKey.equals(service.getRemoteMediaKey()))) return response(Status.CONFLICT, playback(service, false));
-            if (control && !service.dispatchRemoteControl(type, position, speed)) return response(Status.CONFLICT, playback(service, false));
-            if (subtitle && !service.dispatchRemoteSubtitle(sub) || danmaku && !service.dispatchRemoteDanmaku(comments)) return response(Status.CONFLICT, "Playback unavailable");
+            if (control && (service == null || !service.dispatchRemoteControl(type, position, speed))) return response(Status.CONFLICT, "Playback unavailable");
+            if (media && (service == null || !mediaKey.equals(Crypto.md5(PlaybackSnapshot.capture(service.player()).url())))) return response(Status.CONFLICT, "Playback unavailable");
+            if (danmaku || subtitle && !service.dispatchRemoteSubtitle(sub)) return response(Status.CONFLICT, "Playback unavailable");
             JsonObject body = playback(service, url.equals("/log/info"));
             if (url.equals("/log/info")) body = buildLogInfo(service, body);
-            return response(Status.OK, body);
+            return response(Status.OK, body.toString());
         });
         return awaitPlayback(task);
     }
@@ -257,8 +256,7 @@ public class Remote implements Process {
 
     private JsonObject playback(PlaybackService service, boolean logInfo) {
         JsonObject body = new JsonObject();
-        String key = service != null && service.hasRemotePlayback() ? service.getRemoteMediaKey() : "";
-        boolean active = !key.isEmpty();
+        boolean active = service != null && service.hasRemotePlayback();
         body.addProperty("active", active);
         if (!active && !logInfo) return body;
         PlayerManager player = service == null ? null : service.player();
@@ -268,7 +266,7 @@ public class Remote implements Process {
         MediaMetadata metadata = snapshot.playingMetadata();
         body.addProperty("title", MediaItemFactory.getDisplayTitle(metadata));
         body.addProperty("subtitle", metadata.subtitle == null ? "" : metadata.subtitle.toString());
-        body.addProperty("mediaKey", key);
+        body.addProperty("mediaKey", Crypto.md5(snapshot.url()));
         body.addProperty("artwork", metadata.artworkUri == null ? "" : "/remote/artwork?key=" + Crypto.md5(metadata.artworkUri.toString()));
         body.addProperty("position", Math.max(0, snapshot.position()));
         body.addProperty("duration", Math.max(0, snapshot.duration()));
@@ -367,16 +365,8 @@ public class Remote implements Process {
         return source != null && source.equals(target);
     }
 
-    private Response response(Status status, JsonObject body) {
-        return response(status, "application/json; charset=utf-8", body.toString());
-    }
-
     private Response response(Status status, String text) {
-        return response(status, status == Status.OK ? "application/json; charset=utf-8" : "text/plain; charset=utf-8", text);
-    }
-
-    private Response response(Status status, String mime, String text) {
-        Response response = newFixedLengthResponse(status, mime, text);
+        Response response = newFixedLengthResponse(status, status == Status.OK ? "application/json; charset=utf-8" : "text/plain; charset=utf-8", text);
         response.addHeader("Cache-Control", "no-store");
         return response;
     }

@@ -67,7 +67,6 @@ public class BaseLoader {
     }
 
     private synchronized PyLoader getPyLoader() {
-        RuntimeModule.PYTHON.require();
         if (pyLoader == null) pyLoader = new PyLoader();
         return pyLoader;
     }
@@ -131,7 +130,8 @@ public class BaseLoader {
 
     public Spider getSpider(String key, String api, String ext, String jar) {
         if (isNode(api)) {
-            RuntimeModule.NODEJS.require();
+            // Node.js 运行时已内置（:nodejs 模块），这里只确认 libnode 在包里（缺了会直接抛清晰错误）
+            com.fongmi.nodejs.NodeEmbedded.require();
             return nodeLoader.getSpider(key, api, ext);
         } else if (isPy(api)) {
             return getPyLoader().getSpider(key, api, ext);
@@ -172,7 +172,6 @@ public class BaseLoader {
         if (uri == null) return;
         String key = uri.getQueryParameter("siteKey");
         if (key != null) requireSite(key);
-        else if ("py".equals(uri.getQueryParameter("do"))) RuntimeModule.PYTHON.require();
         else if ("js".equals(uri.getQueryParameter("do"))) RuntimeModule.QUICKJS.require();
     }
 
@@ -193,8 +192,8 @@ public class BaseLoader {
     }
 
     private void requireRuntime(String api) {
-        if (isNode(api)) RuntimeModule.NODEJS.require();
-        else if (isPy(api)) RuntimeModule.PYTHON.require();
+        // Python / Node.js 运行时都已内置在软件里，py / node 源无需再检查模块是否安装
+        if (isNode(api)) com.fongmi.nodejs.NodeEmbedded.require();
         else if (isJs(api)) RuntimeModule.QUICKJS.require();
     }
 

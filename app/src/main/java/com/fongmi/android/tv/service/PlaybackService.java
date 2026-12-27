@@ -3,7 +3,6 @@ package com.fongmi.android.tv.service;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.media.session.MediaController;
-import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -14,10 +13,10 @@ import androidx.media3.common.C;
 import androidx.media3.common.ForwardingSimpleBasePlayer;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.PlaybackCompletion;
+import com.fongmi.android.tv.player.PlaybackCompletion;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
-import androidx.media3.common.SeekPosition;
+import com.fongmi.android.tv.player.SeekPosition;
 import androidx.media3.session.CommandButton;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.LibraryResult;
@@ -29,12 +28,10 @@ import androidx.media3.session.SessionCommands;
 import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionResult;
 import androidx.media3.session.SessionToken;
-import androidx.media3.ui.danmaku.DanmakuConfig;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Sub;
@@ -52,7 +49,6 @@ import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
-import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.utils.Task;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
@@ -65,12 +61,9 @@ import org.greenrobot.eventbus.ThreadMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
-import java.util.function.LongConsumer;
 
 public class PlaybackService extends MediaLibraryService implements MediaLibrarySession.Callback, PlayerManager.Callback {
 
@@ -90,7 +83,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     private NavigationBinding navigation;
     private BrowsePlayback browsePlayback;
     private MediaLibrarySession session;
-    private PendingIntent sessionActivity;
     private BrowseLibrary library;
     private LiveMetadata liveMetadata;
     private ActivityBinding binding;
@@ -104,35 +96,17 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         return running;
     }
 
-    public void claimBinding(NavigationCallback owner, Consumer<Boolean> onReplaced) {
+    public void claimBinding(NavigationCallback owner, Runnable onReplaced) {
         if (ownsBinding(owner)) return;
+        liveMetadata.cancel();
         saveProgress();
-        replacePlayback();
+        cancelNavigation();
+        if (binding != null) binding.onReplaced().run();
         binding = new ActivityBinding(owner, onReplaced);
-        running = true;
-    }
-
-    private void replacePlayback() {
-        if (binding == null && getBrowsePlayback() == null) {
-            cancelPlaybackRequests();
-            return;
-        }
-        if (binding != null) binding.onReplaced.accept(false);
-        stopAndClear();
-        player.clear();
     }
 
     public boolean ownsBinding(NavigationCallback owner) {
-        return binding != null && binding.owner == owner;
-    }
-
-    @Nullable
-    public String getControlId(NavigationCallback owner) {
-        return ownsBinding(owner) ? binding.controlId : null;
-    }
-
-    public boolean hasBrowseSelection() {
-        return getBrowsePlayback() != null || mediaItemsTask != null && !mediaItemsTask.isDone();
+        return binding != null && binding.owner() == owner;
     }
 
     public boolean releaseBinding(NavigationCallback owner) {
@@ -159,7 +133,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         session = new MediaLibrarySession.Builder(this, sessionPlayer, this).setBitmapLoader(new ArtworkBitmapLoader(this)).build();
         library = new BrowseLibrary(session);
         liveMetadata = new LiveMetadata(player, library);
-        resetSessionActivity();
+        session.setSessionActivity(buildDefaultIntent());
         EventBus.getDefault().register(this);
         Server.get().setService(this);
         setupNotification();
@@ -190,8 +164,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     private void updateMediaButtons() {
         if (session == null) return;
         ImmutableList.Builder<CommandButton> buttons = ImmutableList.builder();
-        if (!hasWebPlayback()) buttons.add(buildRepeatButton());
-        buttons.add(buildStopButton());
+        buttons.add(buildRepeatButton(), buildStopButton());
         Boolean kept = getKeepState();
         if (kept != null) buttons.add(new CommandButton.Builder(kept ? CommandButton.ICON_HEART_FILLED : CommandButton.ICON_HEART_UNFILLED).setSessionCommand(COMMAND_KEEP).setDisplayName(getString(kept ? R.string.auto_remove_favorite : R.string.auto_add_favorite)).build());
         if (canSetAutoSpeed()) buttons.add(new CommandButton.Builder(CommandButton.ICON_PLAYBACK_SPEED).setSessionCommand(COMMAND_SPEED).setDisplayName(getString(R.string.play_speed_hint, SpeedSetting.format(player.getSpeed()))).build());
@@ -221,20 +194,23 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        running = true;
+        if (intent != null) handleAction(intent.getAction());
         return super.onStartCommand(intent, flags, startId);
     }
 
-    public void dispatchControl(@Nullable String controlId, @Nullable String action) {
-        if (!running || !canDispatchNavigation() || !binding.controlId.equals(controlId)) return;
+    private void handleAction(String action) {
         if (ActionEvent.PLAY.equals(action)) dispatchPlayPause(true);
         else if (ActionEvent.PAUSE.equals(action)) dispatchPlayPause(false);
+        else if (ActionEvent.PREV.equals(action)) dispatchPrev();
         else if (ActionEvent.NEXT.equals(action)) dispatchNext();
-        else if (ActionEvent.AUDIO.equals(action)) dispatch(NavigationCallback::onAudio);
+        else if (ActionEvent.STOP.equals(action)) dispatchStop();
+        else if (ActionEvent.AUDIO.equals(action)) dispatchAudio();
+        else if (ActionEvent.REPEAT.equals(action)) dispatchRepeat();
+        else if (ActionEvent.REPLAY.equals(action)) dispatchReplay();
     }
 
     private void dispatchPlayPause(boolean play) {
-        if (hasWebPlayback()) dispatch(play ? NavigationCallback::onPlay : NavigationCallback::onPause);
+        if (hasExternalPlayback()) dispatch(play ? NavigationCallback::onPlay : NavigationCallback::onPause);
         else if (play) player.play();
         else player.pause();
     }
@@ -251,12 +227,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     public boolean hasRemotePlayback() {
-        return !player.isReleased() && player.getCurrentMediaItem() != null && player.getPlaybackState() != Player.STATE_IDLE && !hasWebPlayback();
-    }
-
-    public String getRemoteMediaKey() {
-        String id = player.getPlaybackId();
-        return id == null ? "" : id.replace("-", "");
+        return !player.isReleased() && player.getCurrentMediaItem() != null && player.getPlaybackState() != Player.STATE_IDLE && !hasExternalPlayback();
     }
 
     public boolean canRemoteSeek() {
@@ -270,12 +241,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     public boolean dispatchRemoteSubtitle(Sub sub) {
         if (!hasRemotePlayback() || player.isLive()) return false;
         player.setSub(sub);
-        return true;
-    }
-
-    public boolean dispatchRemoteDanmaku(Danmaku danmaku) {
-        if (!hasRemotePlayback() || player.isLive()) return false;
-        player.setDanmaku(danmaku);
         return true;
     }
 
@@ -389,22 +354,10 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     private void stopPlayback(Runnable stopPlayer) {
-        cancelPlaybackRequests();
+        liveMetadata.cancel();
+        cancelNavigation();
         stopPlayer.run();
         Source.get().stop();
-    }
-
-    public void renewPlaybackControls(NavigationCallback owner) {
-        if (ownsBinding(owner)) binding.controlId = UUID.randomUUID().toString();
-    }
-
-    public void completeCast(NavigationCallback owner) {
-        if (!ownsBinding(owner)) return;
-        saveProgress();
-        renewPlaybackControls(owner);
-        cancelPlaybackRequests();
-        player.stop();
-        player.clearMediaItems();
     }
 
     private void stopAndClear() {
@@ -443,8 +396,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
     private void releaseSession() {
         if (session == null) return;
-        if (sessionActivity != null) sessionActivity.cancel();
-        sessionActivity = null;
         session.release();
         session = null;
     }
@@ -530,7 +481,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     @Override
     public ListenableFuture<SessionResult> onCustomCommand(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controller, @NonNull SessionCommand customCommand, @NonNull Bundle args) {
         if (COMMAND_REPEAT.customAction.equals(customCommand.customAction)) {
-            if (hasWebPlayback()) return Futures.immediateFuture(new SessionResult(SessionError.ERROR_NOT_SUPPORTED));
             dispatchRepeat();
             return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
         }
@@ -550,10 +500,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     public void setSessionActivity(PendingIntent pendingIntent) {
-        if (session == null || pendingIntent.equals(sessionActivity)) return;
-        if (sessionActivity != null) sessionActivity.cancel();
-        sessionActivity = pendingIntent;
-        session.setSessionActivity(pendingIntent);
+        if (session != null) session.setSessionActivity(pendingIntent);
     }
 
     public void resetSessionActivity() {
@@ -562,33 +509,13 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
     public void setNavigationCallback(NavigationCallback navigationCallback, String key) {
         if (navigationCallback == null) navigation = null;
-        else if (navigation == null || navigation.owner() != navigationCallback || !Objects.equals(navigation.key(), key)) {
-            if (navigation != null && navigation.owner() == navigationCallback) renewPlaybackControls(navigationCallback);
-            navigation = new NavigationBinding(navigationCallback, key);
-        }
+        else if (navigation == null || navigation.owner() != navigationCallback || !Objects.equals(navigation.key(), key)) navigation = new NavigationBinding(navigationCallback, key);
         if (sessionPlayer != null) sessionPlayer.updateCommands();
         updateMediaButtons();
     }
 
-    public void setWebPlayback(NavigationCallback owner, @Nullable WebPlayback playback) {
-        if (!ownsBinding(owner)) return;
-        boolean changed = (binding.webPlayback == null) != (playback == null);
-        binding.webPlayback = playback;
-        sessionPlayer.updateCommands();
-        if (changed) updateMediaButtons();
-    }
-
-    private boolean ownsNavigation() {
-        return navigation != null && ownsBinding(navigation.owner());
-    }
-
     private boolean isNavigationOwner() {
-        return ownsNavigation() && (navigation.key() == null || navigation.key().equals(player.getKey()));
-    }
-
-    @Nullable
-    private WebPlayback getWebPlayback() {
-        return ownsNavigation() ? binding.webPlayback : null;
+        return navigation != null && (navigation.key() == null || navigation.key().equals(player.getKey()));
     }
 
     public void addPlayerCallback(PlayerCallback callback) {
@@ -618,17 +545,20 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     private boolean canDispatchNavigation() {
-        return hasWebPlayback() || isNavigationOwner();
+        return hasExternalPlayback() || isNavigationOwner();
     }
 
-    private boolean hasWebPlayback() {
-        return getWebPlayback() != null;
+    private boolean hasExternalPlayback() {
+        return navigation != null && navigation.owner().isExternalPlaybackActive();
     }
 
     public void dispatchStop() {
         cancelNavigation();
-        if (!hasWebPlayback() && player.getCurrentMediaItem() == null) return;
-        if (canDispatchNavigation()) {
+        if (hasExternalPlayback()) {
+            dispatch(NavigationCallback::onStop);
+        } else if (player.getPlaybackState() == Player.STATE_IDLE) {
+            return;
+        } else if (canDispatchNavigation()) {
             dispatch(NavigationCallback::onStop);
         } else {
             saveProgress();
@@ -649,15 +579,15 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         }
     }
 
+    public void dispatchAudio() {
+        dispatch(NavigationCallback::onAudio);
+    }
+
     private void dispatch(Consumer<NavigationCallback> action) {
-        if (!canDispatchNavigation()) return;
         NavigationBinding target = navigation;
         long generation = navigationGeneration;
-        String controlId = binding.controlId;
-        String playbackId = player.getPlaybackId();
-        App.post(() -> {
-            if (navigation != target || generation != navigationGeneration || !canDispatchNavigation()) return;
-            if (binding.controlId.equals(controlId) && Objects.equals(playbackId, player.getPlaybackId())) action.accept(target.owner());
+        if (target != null) App.post(() -> {
+            if (navigation == target && generation == navigationGeneration && canDispatchNavigation()) action.accept(target.owner());
         });
     }
 
@@ -684,11 +614,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
                 if (session != null && generation == navigationGeneration && current.equals(player.getCurrentMediaItem())) sendBrowseError(session, e);
             });
         }
-    }
-
-    private void cancelPlaybackRequests() {
-        liveMetadata.cancel();
-        cancelNavigation();
     }
 
     private void cancelNavigation() {
@@ -731,13 +656,13 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
         @Override
         protected ListenableFuture<?> handlePrepare() {
-            if (!hasWebPlayback()) player.prepareBrowse();
+            if (!hasExternalPlayback()) player.prepareBrowse();
             return Futures.immediateVoidFuture();
         }
 
         @Override
         protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
-            if (hasWebPlayback()) dispatchPlayPause(playWhenReady);
+            if (hasExternalPlayback()) dispatchPlayPause(playWhenReady);
             else getPlayer().setPlayWhenReady(playWhenReady);
             return Futures.immediateVoidFuture();
         }
@@ -752,7 +677,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         protected ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int command) {
             if (command == COMMAND_SEEK_TO_PREVIOUS || command == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) dispatchPrev();
             else if (command == COMMAND_SEEK_TO_NEXT || command == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) dispatchNext();
-            else if (hasWebPlayback()) seekWebPlayback(positionMs);
             else return player.getTimeshift().seekTo(positionMs, () -> super.handleSeek(mediaItemIndex, positionMs, command));
             return Futures.immediateVoidFuture();
         }
@@ -765,29 +689,10 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
         @Override
         protected State getState() {
-            WebPlayback playback = getWebPlayback();
-            State state = playback == null ? player.getTimeshift().getState(super.getState()) : getWebState(playback);
+            State state = player.getTimeshift().getState(super.getState());
             Player.Commands.Builder commands = state.availableCommands.buildUpon().removeAll(COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM).add(COMMAND_STOP);
             if (canRemoteNavigate()) commands.addAll(COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM);
             return state.buildUpon().setAvailableCommands(commands.build()).build();
-        }
-
-        private void seekWebPlayback(long positionMs) {
-            WebPlayback playback = getWebPlayback();
-            if (playback == null || !playback.seekable() || positionMs < 0) return;
-            dispatch(owner -> {
-                WebPlayback current = getWebPlayback();
-                if (current != null && current.item() == playback.item()) playback.seek().accept(positionMs);
-            });
-        }
-
-        private State getWebState(WebPlayback playback) {
-            Player.Commands.Builder commands = new Player.Commands.Builder().addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_TIMELINE, COMMAND_GET_METADATA, COMMAND_SET_MEDIA_ITEM, COMMAND_CHANGE_MEDIA_ITEMS, COMMAND_RELEASE);
-            if (playback.seekable()) commands.addAll(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SEEK_BACK, COMMAND_SEEK_FORWARD);
-            long durationUs = playback.durationMs() > 0 ? playback.durationMs() * 1000 : C.TIME_UNSET;
-            MediaItemData item = new MediaItemData.Builder(playback.item()).setMediaItem(playback.item()).setMediaMetadata(playback.item().mediaMetadata).setDurationUs(durationUs).setIsSeekable(playback.seekable()).build();
-            return new State.Builder().setAvailableCommands(commands.build()).setPlaylist(List.of(item)).setCurrentMediaItemIndex(0)
-                    .setPlaybackState(playback.state()).setPlayWhenReady(playback.playWhenReady(), PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST).setContentPositionMs(playback.positionMs()).build();
         }
     }
 
@@ -805,42 +710,26 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
     private boolean setBrowseItem(MediaItem item, long startPositionMs) {
         BrowsePlayback selection = BrowsePlayback.from(item);
-        if (selection == null || !canPlayBrowseResult(selection.getResult())) return false;
+        if (selection == null) return false;
+        Result result = selection.getResult();
         cancelNavigation();
-        if (!player.browse(selection.getResult(), item.mediaId, item.mediaMetadata, startPositionMs)) {
-            stopAndClear();
-            session.sendError(new SessionError(SessionError.ERROR_UNKNOWN, ResUtil.getString(R.string.error_play_url)));
-            return false;
-        }
-        activateBrowsePlayback(selection, startPositionMs);
-        return true;
-    }
-
-    private void activateBrowsePlayback(BrowsePlayback selection, long startPositionMs) {
-        if (binding != null) binding.onReplaced.accept(true);
-        binding = null;
-        browsePlayback = selection;
-        running = true;
-        selection.activate(startPositionMs);
-        setNavigationCallback(null, null);
-        resetSessionActivity();
-        liveMetadata.refresh();
-    }
-
-    private boolean canPlayBrowseResult(Result result) {
         if (result.hasMsg()) {
             session.sendError(new SessionError(SessionError.ERROR_UNKNOWN, result.getMsg()));
-            return false;
+        } else if (Source.isPush(result.getUrl().v())) {
+            redirectPush(result.getUrl().v());
+        } else if (!ConcatenatingUrl.isValid(result.getRealUrl())) {
+            session.sendError(new SessionError(SessionError.ERROR_UNKNOWN, ResUtil.getString(R.string.error_play_url)));
+        } else {
+            if (!player.browse(result, item.mediaId, item.mediaMetadata, startPositionMs)) return false;
+            if (binding != null) binding.onReplaced().run();
+            binding = null;
+            browsePlayback = selection;
+            selection.activate(startPositionMs);
+            setNavigationCallback(null, null);
+            resetSessionActivity();
+            liveMetadata.refresh();
+            return true;
         }
-        String source = result.getUrl().v();
-        if (Source.isPush(source)) {
-            redirectPush(source);
-            return false;
-        }
-        String url = result.getRealUrl();
-        boolean web = UrlUtil.isWebView(url);
-        if (!web && ConcatenatingUrl.isValid(url)) return true;
-        session.sendError(new SessionError(web ? SessionError.ERROR_NOT_SUPPORTED : SessionError.ERROR_UNKNOWN, ResUtil.getString(R.string.error_play_url)));
         return false;
     }
 
@@ -848,16 +737,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         NavigationCallback callback = navigation == null ? null : navigation.owner();
         if (callback != null && ownsBinding(callback) && callback.onPush(url)) return;
         session.sendError(new SessionError(SessionError.ERROR_NOT_SUPPORTED, ResUtil.getString(R.string.error_play_url)));
-    }
-
-    @Override
-    public void onPreloadError(Object tag) {
-        playerCallbacks.forEach(callback -> callback.onPreloadError(tag));
-    }
-
-    @Override
-    public void onPreloadTransition(Object tag, long oldPositionMs, long oldDurationMs) {
-        playerCallbacks.forEach(callback -> callback.onPreloadTransition(tag, oldPositionMs, oldDurationMs));
     }
 
     @Override
@@ -903,26 +782,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     public void onPlayerRebuild(Player newPlayer) {
         sessionPlayer.replacePlayer(newPlayer);
         playerCallbacks.forEach(callback -> callback.onPlayerRebuild(newPlayer));
-    }
-
-    @Override
-    public void onDanmakuSourceChanged(@Nullable Uri uri) {
-        playerCallbacks.forEach(callback -> callback.onDanmakuSourceChanged(uri));
-    }
-
-    @Override
-    public void onDanmakuConfigChanged(DanmakuConfig config) {
-        playerCallbacks.forEach(callback -> callback.onDanmakuConfigChanged(config));
-    }
-
-    @Override
-    public void onDanmakuEnabledChanged(boolean enabled) {
-        playerCallbacks.forEach(callback -> callback.onDanmakuEnabledChanged(enabled));
-    }
-
-    @Override
-    public void onDanmakuSent(String text) {
-        playerCallbacks.forEach(callback -> callback.onDanmakuSent(text));
     }
 
     private final PlaybackCompletion browseCompletion = new PlaybackCompletion();
@@ -986,8 +845,8 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     @NonNull
     @Override
     public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controller, @NonNull List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
-        saveProgress();
         cancelNavigation();
+        saveProgress();
         long generation = navigationGeneration;
         BrowsePlayback playback = getBrowsePlayback();
         History bookmark = playback == null ? null : playback.copyHistory();
@@ -1001,17 +860,9 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
                 throw e;
             }
         });
-        future = Futures.transform(future, items -> validateSelection(items, generation), App::post);
+        future = Futures.transform(future, items -> items, App::post);
         mediaItemsTask = future;
         return future;
-    }
-
-    private MediaSession.MediaItemsWithStartPosition validateSelection(MediaSession.MediaItemsWithStartPosition selection, long generation) {
-        if (generation != navigationGeneration) throw new CancellationException();
-        if (selection.mediaItems.isEmpty()) return selection;
-        Result result = BrowseTree.getBrowseResult(selection.mediaItems.get(selection.startIndex));
-        if (result == null || !canPlayBrowseResult(result)) throw new CancellationException();
-        return selection;
     }
 
     private MediaSession.MediaItemsWithStartPosition resolveMediaItems(List<MediaItem> mediaItems, int startIndex, long startPositionMs, History bookmark) throws Exception {
@@ -1058,18 +909,6 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
         default void onPlayerRebuild(Player player) {
         }
-
-        default void onDanmakuSourceChanged(@Nullable Uri uri) {
-        }
-
-        default void onDanmakuConfigChanged(DanmakuConfig config) {
-        }
-
-        default void onDanmakuEnabledChanged(boolean enabled) {
-        }
-
-        default void onDanmakuSent(String text) {
-        }
     }
 
     public interface NavigationCallback {
@@ -1094,6 +933,10 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         }
 
         default boolean onPush(String url) {
+            return false;
+        }
+
+        default boolean isExternalPlaybackActive() {
             return false;
         }
 
@@ -1122,20 +965,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     private record NavigationBinding(NavigationCallback owner, String key) {
     }
 
-    private static final class ActivityBinding {
-
-        private final NavigationCallback owner;
-        private final Consumer<Boolean> onReplaced;
-        private String controlId = UUID.randomUUID().toString();
-        private WebPlayback webPlayback;
-
-        private ActivityBinding(NavigationCallback owner, Consumer<Boolean> onReplaced) {
-            this.owner = owner;
-            this.onReplaced = onReplaced;
-        }
-    }
-
-    public record WebPlayback(MediaItem item, int state, boolean playWhenReady, long positionMs, long durationMs, boolean seekable, LongConsumer seek) {
+    private record ActivityBinding(NavigationCallback owner, Runnable onReplaced) {
     }
 
     public class LocalBinder extends Binder {

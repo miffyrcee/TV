@@ -17,7 +17,6 @@ import com.github.catvod.runtime.NodeRuntimeApi.LoadedConfig;
 import com.github.catvod.utils.CallTimeout;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Path;
-import com.github.catvod.utils.RuntimeModule;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -59,12 +58,12 @@ public final class NodeClient implements NodeRuntimeApi.Client {
 
     private static final String SUCCESS_RESPONSE = "{\"success\":true,\"code\":0}";
     private static final String FAILURE_RESPONSE = "{\"success\":false,\"code\":-1}";
-    private static final long START_TIMEOUT_SECONDS = 45;
+    private static final long START_TIMEOUT_SECONDS = 90;
     private static final long STOP_TIMEOUT_SECONDS = 5;
     private static final long BIND_TIMEOUT_SECONDS = 1;
-    private static final long FAST_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(15);
-    private static final long REQUEST_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(45);
-    private static final long PLAY_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(60);
+    private static final long FAST_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(45);
+    private static final long REQUEST_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(90);
+    private static final long PLAY_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(120);
     private static final long MAX_CONFIG_RESPONSE_BYTES = 4L * 1024 * 1024;
     private static final long MAX_JSON_RESPONSE_BYTES = 16L * 1024 * 1024;
     private static final long CIRCUIT_OPEN_MILLIS = TimeUnit.SECONDS.toMillis(15);
@@ -80,6 +79,8 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             .build();
 
     private final Callback callback;
+    private volatile boolean lastUpdated;
+    private volatile String lastUpdateError = "";
     private final Context context;
     private final Object profileLock = new Object();
     private final Set<Call> calls = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -124,7 +125,23 @@ public final class NodeClient implements NodeRuntimeApi.Client {
 
     static String rewriteLoopback(String value, String address) {
         if (value == null || address == null || address.isEmpty()) return value;
-        return LEGACY_LOOPBACK.matcher(value).replaceAll(Matcher.quoteReplacement(address));
+        value = LEGACY_LOOPBACK.matcher(value).replaceAll(Matcher.quoteReplacement(address));
+        // 猫源用内网 IP 拼图片/代理地址（如 http://192.168.3.232:49762/img?u=…）：设备切了网络/走流量时
+        // 这个内网 IP 访问不到，封面就全白了。同一端口就是本机 Node 服务，统一改写成 loopback。
+        int port = nodePort(address);
+        if (port <= 0) return value;
+        Pattern lan = Pattern.compile("http://(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|localhost):" + port + "(?=[/?#|$\\s\"']|$)");
+        return lan.matcher(value).replaceAll(Matcher.quoteReplacement(address));
+    }
+
+    private static int nodePort(String address) {
+        int colon = address.lastIndexOf(':');
+        if (colon < 0) return -1;
+        try {
+            return Integer.parseInt(address.substring(colon + 1).replaceAll("[^0-9].*$", ""));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     static String readResponse(ResponseBody body, long limit) throws IOException {
@@ -143,7 +160,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     private static OkHttpClient clientFor(String route) {
         int query = route.indexOf('?');
         String path = query < 0 ? route : route.substring(0, query);
-        if (path.endsWith("/init") || path.endsWith("/support") || path.endsWith("/action")) return FAST_CLIENT;
+        if (path.endsWith("/support") || path.endsWith("/action")) return FAST_CLIENT;
         if (path.endsWith("/play") || path.endsWith("/proxy")) return PLAY_CLIENT;
         return CLIENT;
     }
@@ -170,14 +187,21 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     public synchronized String load(String source) throws Exception {
+        return load(source, false);
+    }
+
+    /** force=false：本地缓存优先、不联网；force=true：强制拉 md5 对比，有更新才下载。 */
+    public synchronized String load(String source, boolean force) throws Exception {
         checkLoadCanceled();
-        RuntimeModule.NODEJS.require();
+        NodeEmbedded.require();
         session++;
         cancelRequests();
         initializations.clear();
         loadCancellation = new AtomicBoolean();
         try {
-            NodeBundle prepared = NodeBundle.prepare(context, source);
+            NodeBundle prepared = NodeBundle.prepare(context, source, force);
+            lastUpdated = prepared.isPending();
+            lastUpdateError = NodeBundle.takeUpdateError();
             checkLoadCanceled();
             if (!canReuse(prepared)) start(prepared);
             String result = NodeConfigMapper.transform(get("/config"));
@@ -193,12 +217,26 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     public synchronized LoadedConfig loadConfig(String source) throws Exception {
-        return new LoadedConfig(load(source), session);
+        return loadConfig(source, false);
+    }
+
+    public synchronized LoadedConfig loadConfig(String source, boolean force) throws Exception {
+        return new LoadedConfig(load(source, force), session);
+    }
+
+    @Override
+    public synchronized boolean lastLoadUpdated() {
+        return lastUpdated;
+    }
+
+    @Override
+    public synchronized String lastUpdateError() {
+        return lastUpdateError;
     }
 
     public synchronized void check() throws Exception {
         checkLoadCanceled();
-        RuntimeModule.NODEJS.require();
+        NodeEmbedded.require();
         if (bundle != null) {
             checkHealth();
             return;
@@ -423,8 +461,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     private void start(NodeBundle prepared) throws Exception {
-        RuntimeModule.NODEJS.require();
-        if (RuntimeModule.NODEJS.isRestartRequired()) throw new IOException("Node.js runtime changed; restart the app");
+        NodeEmbedded.require();
         checkLoadCanceled();
         cancelRequests();
         stopService();
@@ -483,7 +520,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             synchronized (current) {
                 connection = null;
             }
-            if (current.stop()) RuntimeModule.NODEJS.recordStopped(current);
+            current.stop();
             return;
         }
         try {
@@ -530,12 +567,9 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             String value = Json.safeString(opt, "address");
             if (value.startsWith("http://127.0.0.1:") || value.startsWith("http://localhost:")) {
                 String path = Json.safeString(opt, "runtimePath");
-                try {
-                    if (path.isEmpty()) throw new IOException("Node service did not report its runtime library");
-                    RuntimeModule.NODEJS.recordLoaded(new File(path), current);
-                } catch (IOException e) {
-                    opt.addProperty("message", message(e));
-                    return onError(opt);
+                if (path.isEmpty()) {
+                    // 内嵌后 libnode.so 一定在 nativeLibraryDir，这里只做记录，不打断启动
+                    path = NodeEmbedded.libraryPath(context);
                 }
                 address = value.replace("http://localhost:", "http://127.0.0.1:");
                 nodePid = opt.has("pid") && opt.get("pid").isJsonPrimitive() ? opt.get("pid").getAsInt() : 0;
@@ -552,7 +586,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     private String onError(JsonObject opt) {
         if (!tokenMatches(opt)) return SUCCESS_RESPONSE;
         String message = Json.safeString(opt, "message");
-        startError = RuntimeModule.NODEJS.id.equals(Json.safeString(opt, "missingModule")) ? new RuntimeModule.MissingException(RuntimeModule.NODEJS) : TextUtils.isEmpty(message) ? null : new IOException(message);
+        startError = TextUtils.isEmpty(message) ? null : new IOException(message);
         CountDownLatch latch = startLatch;
         if (latch != null) latch.countDown();
         return SUCCESS_RESPONSE;
@@ -638,7 +672,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
 
     private <T> T request(long session, String endpoint, RequestOperation<T> operation) throws Exception {
         RequestState state = snapshot(session);
-        RuntimeModule.NODEJS.require();
+        NodeEmbedded.require();
         checkCircuit();
         long start = System.currentTimeMillis();
         if (TextUtils.isEmpty(state.address())) state = recover(state, endpoint, start);
@@ -647,9 +681,31 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             recordSuccess(state.session(), endpoint, System.currentTimeMillis() - start);
             return result;
         } catch (Exception error) {
+            // 连接被拒 / 进程已退出（"Failed to connect to /127.0.0.1:port"）这类：
+            // 现场重启一次 Node 再重试，别直接把「爬虫加载失败」甩给用户
+            if (shouldRecover(error)) {
+                try {
+                    RequestState restarted = recover(state, endpoint, start);
+                    T result = operation.execute(restarted);
+                    recordSuccess(restarted.session(), endpoint, System.currentTimeMillis() - start);
+                    return result;
+                } catch (Exception retryError) {
+                    onRequestError(state, endpoint, retryError, start);
+                    throw retryError;
+                }
+            }
             onRequestError(state, endpoint, error, start);
             throw error;
         }
+    }
+
+    private static boolean shouldRecover(Exception error) {
+        if (!isTransportFailure(error) || isInterrupted(error)) return false;
+        if (hasCause(error, SocketTimeoutException.class)) return false;
+        String text = String.valueOf(error.getMessage());
+        return text.contains("Failed to connect") || text.contains("Connection refused")
+                || text.contains("closed") || text.contains("unexpected end")
+                || text.contains("Node runtime is not running") || text.contains("Node runtime was restarted");
     }
 
     private void onRequestError(RequestState state, String endpoint, Exception error, long start) throws InterruptedIOException {
@@ -668,12 +724,15 @@ public final class NodeClient implements NodeRuntimeApi.Client {
 
     private boolean isRuntimeFailure(RequestState state, Exception error) {
         if (!isTransportFailure(error) || isInterrupted(error)) return false;
+        // 读超时/调用超时只说明某个站点慢或 Node 事件循环正忙，进程还活着：不要重启整个运行时
+        if (hasCause(error, SocketTimeoutException.class) || "timeout".equalsIgnoreCase(String.valueOf(error.getMessage()))) return false;
         try {
             checkHealth(state);
             return false;
         } catch (IOException healthError) {
             error.addSuppressed(healthError);
-            return !isInterrupted(healthError);
+            if (hasCause(healthError, SocketTimeoutException.class) || isInterrupted(healthError)) return false;
+            return true;
         }
     }
 
@@ -684,7 +743,14 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     void initialize(long session, String api, JsonObject body) throws Exception {
         String route = NodeRoute.append(api, "/init");
         request(session, route, state -> {
-            executePost(state, route, body);
+            // 有的猫源（如「潇洒」）根本没注册 /init，回 404/405：当作「无需初始化」，
+            // 别把 404 当致命错误，否则 SpiderLoader 里 spider.init() 一抛就显示「爬虫加载失败」。
+            try {
+                executePost(state, route, body);
+            } catch (NodeHttpException e) {
+                if (e.code == 404 || e.code == 405 || e.code == 501) return null;
+                throw e;
+            }
             rememberInitialization(state, api, body);
             return null;
         });
@@ -847,7 +913,7 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     private synchronized RequestState recover(RequestState observed, String endpoint, long start) throws Exception {
-        RuntimeModule.NODEJS.require();
+        NodeEmbedded.require();
         checkSession(observed);
         checkCircuit();
         if (generation != observed.generation() && !TextUtils.isEmpty(address)) return snapshot();
@@ -867,7 +933,11 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     private void replayInitializations() throws Exception {
         for (Map.Entry<String, String> entry : initializations.entrySet()) {
             JsonObject body = JsonParser.parseString(entry.getValue()).getAsJsonObject();
-            executePost(snapshot(), NodeRoute.append(entry.getKey(), "/init"), body, false);
+            try {
+                executePost(snapshot(), NodeRoute.append(entry.getKey(), "/init"), body, false);
+            } catch (NodeHttpException e) {
+                if (e.code != 404 && e.code != 405 && e.code != 501) throw e;
+            }
         }
     }
 
@@ -890,7 +960,9 @@ public final class NodeClient implements NodeRuntimeApi.Client {
     }
 
     private synchronized RequestState snapshot(long expectedSession) throws InterruptedIOException {
-        if (session != expectedSession) throw new InterruptedIOException("Node config load was superseded");
+        // 旧 NodeSpider 拿着上一轮的 session 进来是常态（切站点 / 换配置后 BaseLoader 会复用缓存的 spider）：
+        // 以前这里抛 "Node config load was superseded"，用户看到的就是频繁「爬虫加载失败」。
+        // 现在直接对齐到当前 session（同一份 bundle 仍在跑就继续用），只有当前加载真的被取消才报错。
         RequestState state = snapshot();
         checkSession(state);
         return state;
@@ -920,10 +992,10 @@ public final class NodeClient implements NodeRuntimeApi.Client {
         }
     }
 
-    private synchronized void checkCircuit() throws IOException {
+    private synchronized void checkCircuit() {
         long now = System.currentTimeMillis();
-        if (circuitUntil > now) throw new IOException("Node runtime circuit is open for " + (circuitUntil - now) + " ms");
-        if (circuitUntil != 0) {
+        // 熔断只用于节流统计，不再阻断请求：中断后由 recover() 现场重启 Node 恢复
+        if (circuitUntil != 0 && circuitUntil <= now) {
             circuitUntil = 0;
             consecutiveFailures = 0;
         }
@@ -1065,7 +1137,6 @@ public final class NodeClient implements NodeRuntimeApi.Client {
             } catch (RemoteException e) {
                 stopped.countDown();
                 notifyLost("Node service died while binding");
-                RuntimeModule.NODEJS.recordStopped(this);
             } finally {
                 connected.countDown();
             }
@@ -1096,7 +1167,6 @@ public final class NodeClient implements NodeRuntimeApi.Client {
         public synchronized void binderDied() {
             stopped.countDown();
             notifyLost("Node service process died");
-            RuntimeModule.NODEJS.recordStopped(this);
         }
 
         private void notifyLost(String message) {

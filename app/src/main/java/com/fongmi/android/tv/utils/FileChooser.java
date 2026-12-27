@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.utils;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
@@ -28,6 +29,7 @@ import com.github.catvod.utils.Task;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -57,16 +59,22 @@ public final class FileChooser {
     }
 
     public void show(String mimeType, String[] mimeTypes) {
-        Intent intent = createIntent(mimeType, mimeTypes);
+        Intent intent = createIntent(mimeType, mimeTypes, false);
         launcher.launch(useInternal(intent) ? intent.setClass(App.get(), FileActivity.class) : intent);
     }
 
-    private static Intent createIntent(String mimeType, String[] mimeTypes) {
+    /** 多选：系统选择器允许一次选多个文件（返回用 {@link #getUris} 解析）。 */
+    public void showMultiple(String mimeType, String[] mimeTypes) {
+        Intent intent = createIntent(mimeType, mimeTypes, true);
+        launcher.launch(useInternal(intent) ? intent.setClass(App.get(), FileActivity.class) : intent);
+    }
+
+    private static Intent createIntent(String mimeType, String[] mimeTypes, boolean multiple) {
         return new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .setType(mimeType)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
                 .putExtra("android.content.extra.SHOW_ADVANCED", true)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
@@ -86,9 +94,54 @@ public final class FileChooser {
         if (result.getResultCode() == Activity.RESULT_OK) getUri(result.getData(), callback);
     }
 
+    /** 多选结果：先看 ClipData（多选），没有就退回单选的 data。 */
+    public static void getUris(ActivityResult result, Consumer<List<Uri>> callback) {
+        if (result.getResultCode() == Activity.RESULT_OK) getUris(result.getData(), callback);
+    }
+
+    public static void getUris(@Nullable Intent data, Consumer<List<Uri>> callback) {
+        List<Uri> uris = new ArrayList<>();
+        if (data != null) {
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri uri = clip.getItemAt(i).getUri();
+                    if (isFileSource(uri) && persistReadPermission(data, uri)) uris.add(uri);
+                }
+            } else {
+                Uri uri = data.getData();
+                if (isFileSource(uri) && persistReadPermission(data, uri)) uris.add(uri);
+            }
+        }
+        callback.accept(uris);
+    }
+
     public static void getUri(@Nullable Intent data, Consumer<Uri> callback) {
         Uri uri = data == null ? null : data.getData();
         if (isFileSource(uri) && persistReadPermission(data, uri)) callback.accept(uri);
+    }
+
+    /**
+     * 把本地文件转成可以放进 Intent 的 URI：用 FileProvider 的 content://。
+     * 直接用 Uri.fromFile 放到返回 Intent 里，Android N+ 会在 finish() 时抛
+     * FileUriExposedException（TV 导入 PY 点「确定」就崩的那个）。
+     */
+    public static Uri toShareUri(@Nullable File file) {
+        if (file == null) return null;
+        android.content.Context context = App.get();
+        String authority = context.getPackageName() + ".provider";
+        try {
+            return androidx.core.content.FileProvider.getUriForFile(context, authority, file);
+        } catch (IllegalArgumentException e) {
+            // 不在 FileProvider 配置的根目录下（可移动存储等）：拷一份到应用 cache 再给 content://
+            try {
+                File target = new File(getCacheDir(), file.getName());
+                Path.writeAtomically(target, file);
+                return androidx.core.content.FileProvider.getUriForFile(context, authority, target);
+            } catch (Exception ex) {
+                return Uri.fromFile(file);
+            }
+        }
     }
 
     public static boolean persistReadPermission(@Nullable Intent data, Uri uri) {

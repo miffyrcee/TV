@@ -1,7 +1,6 @@
 package com.fongmi.android.tv.bean;
 
 import android.text.TextUtils;
-import android.util.Log;
 
 import com.google.gson.annotations.SerializedName;
 
@@ -10,10 +9,8 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 public class Catchup {
 
@@ -31,9 +28,9 @@ public class Catchup {
     @SerializedName("replace")
     private String replace;
 
-    public static Catchup PLTV(int days) {
+    public static Catchup PLTV() {
         Catchup item = new Catchup();
-        if (days > 0) item.setDays(String.valueOf(days));
+        item.setDays("7");
         item.setType("append");
         item.setRegex("/PLTV/");
         item.setReplace("/PLTV/,/TVOD/");
@@ -46,17 +43,9 @@ public class Catchup {
     }
 
     public static Catchup decide(Catchup major, Catchup minor) {
-        Catchup template = major.isEmpty() ? minor : major;
-        String days = TextUtils.isEmpty(major.days) ? minor.days : major.days;
-        if (template.isEmpty() && TextUtils.isEmpty(days)) return null;
-        if (Objects.equals(template.days, days)) return template;
-        Catchup item = new Catchup();
-        item.type = template.type;
-        item.days = days;
-        item.regex = template.regex;
-        item.source = template.source;
-        item.replace = template.replace;
-        return item;
+        if (!major.isEmpty()) return major;
+        if (!minor.isEmpty()) return minor;
+        return null;
     }
 
     public String getType() {
@@ -67,13 +56,8 @@ public class Catchup {
         this.type = type;
     }
 
-    public int getDays() {
-        if (TextUtils.isEmpty(days)) return 0;
-        try {
-            return Math.max(0, Integer.parseInt(days.trim()));
-        } catch (NumberFormatException e) {
-            return 0;
-        }
+    public String getDays() {
+        return TextUtils.isEmpty(days) ? "" : days;
     }
 
     public void setDays(String days) {
@@ -105,14 +89,7 @@ public class Catchup {
     }
 
     public boolean match(String url) {
-        String regex = getRegex();
-        if (url.contains(regex)) return true;
-        try {
-            return Pattern.compile(regex).matcher(url).find();
-        } catch (PatternSyntaxException e) {
-            Log.w(Catchup.class.getSimpleName(), "Invalid catchup regex");
-            return false;
-        }
+        return url.contains(getRegex()) || Pattern.compile(getRegex()).matcher(url).find();
     }
 
     public boolean isEmpty() {

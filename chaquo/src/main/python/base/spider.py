@@ -1,4 +1,6 @@
 import json
+import re
+import time
 from urllib.parse import urlencode
 
 from com.github.catvod import Proxy
@@ -58,6 +60,9 @@ class Spider:
     def destroy(self):
         pass
 
+    def getName(self):
+        return type(self).__name__
+
     def getActivity(self):
         from com.github.catvod import Runtime
 
@@ -91,6 +96,9 @@ class Spider:
         query = urlencode({"do": "py", "siteKey": self.siteKey, **params})
         return url + "?" + query
 
+    def getProxyUrl(self, local=True):
+        return f"{Proxy.getUrl(local)}?do=py&siteKey={self.siteKey}"
+
     def danmakuUrl(self, id):
         return str(JavaSpider.danmakuUrl(self.siteKey, id))
 
@@ -99,6 +107,70 @@ class Spider:
             print(json.dumps(msg, ensure_ascii=False))
         else:
             print(f"{msg}")
+
+    # ---- TVBox / OK影视 2.5.x 兼容辅助方法 ----
+
+    def fetch(self, url, params=None, cookies=None, headers=None, timeout=5, verify=False, stream=False, allow_redirects=True):
+        import requests
+
+        rsp = requests.get(url, params=params, cookies=cookies, headers=headers, timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+        rsp.encoding = "utf-8"
+        return rsp
+
+    def post(self, url, params=None, data=None, json=None, cookies=None, headers=None, timeout=5, verify=False, stream=False, allow_redirects=True):
+        import requests
+
+        rsp = requests.post(url, params=params, data=data, json=json, cookies=cookies, headers=headers, timeout=timeout, verify=verify, stream=stream, allow_redirects=allow_redirects)
+        rsp.encoding = "utf-8"
+        return rsp
+
+    def html(self, content):
+        from lxml import etree
+
+        return etree.HTML(content)
+
+    def regStr(self, reg, src, group=1):
+        m = re.search(reg, src)
+        return "" if not m else m.group(group)
+
+    def removeHtmlTags(self, src):
+        return re.sub("<.*?>", "", src)
+
+    def cleanText(self, src):
+        return re.sub("[\U0001f600-\U0001f64f\U0001f300-\U0001f5ff\U0001f680-\U0001f6ff\U0001f1e0-\U0001f1ff]", "", src)
+
+    @staticmethod
+    def str2json(text):
+        return json.loads(text)
+
+    @staticmethod
+    def json2str(value):
+        return json.dumps(value, ensure_ascii=False)
+
+    def getCache(self, key):
+        value = self.fetch(f"http://127.0.0.1:{Proxy.getPort()}/cache?do=get&key={key}", timeout=5).text
+        if not value:
+            return None
+        if value.startswith("{") and value.endswith("}") or value.startswith("[") and value.endswith("]"):
+            value = json.loads(value)
+            if isinstance(value, dict):
+                if "expiresAt" not in value or value["expiresAt"] >= int(time.time()):
+                    return value
+                self.delCache(key)
+                return None
+        return value
+
+    def setCache(self, key, value):
+        if isinstance(value, (int, float)):
+            value = str(value)
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False)
+        rsp = self.post(f"http://127.0.0.1:{Proxy.getPort()}/cache?do=set&key={key}", data={"value": value}, timeout=5)
+        return "succeed" if rsp.status_code == 200 else "failed"
+
+    def delCache(self, key):
+        rsp = self.fetch(f"http://127.0.0.1:{Proxy.getPort()}/cache?do=del&key={key}", timeout=5)
+        return "succeed" if rsp.status_code == 200 else "failed"
 
     @staticmethod
     def link(name, target):

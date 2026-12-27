@@ -217,6 +217,11 @@ public class Site implements Parcelable {
         return type == null ? 0 : type;
     }
 
+    public Site type(Integer type) {
+        this.type = type;
+        return this;
+    }
+
     public Integer getHide() {
         return hide == null ? 0 : hide;
     }

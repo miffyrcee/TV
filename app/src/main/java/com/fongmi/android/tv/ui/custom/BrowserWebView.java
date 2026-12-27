@@ -92,7 +92,8 @@ public final class BrowserWebView extends WebView {
 
     public record PlaybackState(PlaybackType type, boolean playing, boolean buffering, boolean ended, int width, int height, long positionMs, long durationMs, boolean started, int mediaError) {
 
-        private static PlaybackState from(JSONArray array) throws JSONException {
+        private static PlaybackState from(String value) throws JSONException {
+            JSONArray array = new JSONArray(value);
             int index = array.optInt(0, -1);
             if (index < 0 || index >= PlaybackType.values().length) throw new JSONException("Unknown playback type");
             PlaybackType type = PlaybackType.values()[index];
@@ -111,9 +112,6 @@ public final class BrowserWebView extends WebView {
         public boolean isSeekable() {
             return type == PlaybackType.VIDEO && durationMs > 0;
         }
-    }
-
-    private record PlaybackSample(PlaybackState state, boolean playWhenReady) {
     }
 
     private static final String BLANK = "about:blank";
@@ -146,7 +144,6 @@ public final class BrowserWebView extends WebView {
     private boolean playbackActive;
     private boolean awaitingPlaybackStart;
     private boolean videoPlaying;
-    private boolean videoPlayWhenReady;
     @Nullable
     private PlaybackState playbackState;
     private final String downloadBridgeToken = UUID.randomUUID().toString();
@@ -259,13 +256,12 @@ public final class BrowserWebView extends WebView {
 
     private void onTargetScanned(int load, int page, String value) {
         if (!canObservePlayback(load, page)) return;
-        PlaybackSample sample = parsePlaybackSample(value);
-        PlaybackState state = sample == null ? null : sample.state();
-        targetReady = sample != null;
-        if (sample != null) {
+        PlaybackState state = parseState(value);
+        targetReady = state != null;
+        if (state != null) {
             if (state.type() != PlaybackType.PAGE) reportChallenge(false);
             if (state.type() == PlaybackType.VIDEO && getAlpha() != 1f) setAlpha(1f);
-            if (getAlpha() == 1f) reportState(load, page, sample);
+            if (getAlpha() == 1f) reportState(load, page, state);
         }
         if (!canObservePlayback(load, page)) return;
         scheduleStatePoll(state);
@@ -312,10 +308,6 @@ public final class BrowserWebView extends WebView {
 
     public boolean isVideoPlaying() {
         return playbackActive && videoPlaying;
-    }
-
-    public boolean isVideoPlayWhenReady() {
-        return playbackActive && !playbackPaused && videoPlayWhenReady;
     }
 
     public boolean isPlaybackPaused() {
@@ -429,7 +421,6 @@ public final class BrowserWebView extends WebView {
     private void resetPlaybackState() {
         targetReady = false;
         playbackState = null;
-        videoPlayWhenReady = false;
         cancelPlaybackTasks();
         reportPlaying(false);
         setAlpha(0f);
@@ -452,14 +443,14 @@ public final class BrowserWebView extends WebView {
 
     private void onStatePolled(int load, int page, String value) {
         if (!canObservePlayback(load, page)) return;
-        PlaybackSample sample = parsePlaybackSample(value);
-        if (sample == null) {
+        PlaybackState state = parseState(value);
+        if (state == null) {
             targetReady = false;
             requestTargetScan();
             return;
         }
-        reportState(load, page, sample);
-        if (canObservePlayback(load, page)) scheduleStatePoll(sample.state());
+        reportState(load, page, state);
+        if (canObservePlayback(load, page)) scheduleStatePoll(state);
     }
 
     private void scheduleStatePoll(@Nullable PlaybackState state) {
@@ -469,22 +460,18 @@ public final class BrowserWebView extends WebView {
     }
 
     @Nullable
-    private PlaybackSample parsePlaybackSample(String value) {
-        if (value == null || "null".equals(value)) return null;
+    private PlaybackState parseState(String value) {
         try {
-            JSONArray array = new JSONArray(value);
-            return new PlaybackSample(PlaybackState.from(array), array.getBoolean(10));
+            return value == null || "null".equals(value) ? null : PlaybackState.from(value);
         } catch (JSONException e) {
             return null;
         }
     }
 
-    private void reportState(int load, int page, PlaybackSample sample) {
-        PlaybackState state = sample.state();
-        boolean changed = !state.equals(playbackState) || videoPlayWhenReady != sample.playWhenReady();
+    private void reportState(int load, int page, @NonNull PlaybackState state) {
+        boolean changed = !state.equals(playbackState);
         if (state.mediaError() != 0 && (playbackState == null || playbackState.mediaError() != state.mediaError())) SpiderDebug.log(TAG, "media error=%d", state.mediaError());
         playbackState = state;
-        videoPlayWhenReady = sample.playWhenReady();
         reportPlaying(state.playing());
         if (changed && listener != null && canObservePlayback(load, page)) listener.onStateChanged(this, state);
     }

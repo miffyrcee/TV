@@ -35,7 +35,6 @@ public final class LiveInput extends SeekInput<LiveInput.Listener> {
 
     private void handleKeyEvent(KeyEvent event) {
         if (onSeekKey(event)) return;
-        if (KeyUtil.isActionUp(event) && event.isCanceled()) return;
         if (KeyUtil.isActionDown(event) && KeyUtil.isUpKey(event)) {
             listener.onKeyUp();
         } else if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event)) {

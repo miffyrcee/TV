@@ -1,18 +1,14 @@
 package com.fongmi.android.tv.player.media;
 
 import android.net.Uri;
+import android.os.Bundle;
 import android.text.TextUtils;
 
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.MediaSegment;
-import androidx.media3.common.util.LocalClearKeyLicense;
-import androidx.media3.common.util.PlaybackRequestHeaders;
 import androidx.media3.common.util.Util;
-import androidx.media3.datasource.IsoUri;
-import androidx.media3.exoplayer.hls.CmgConfiguration;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
@@ -20,21 +16,17 @@ import com.fongmi.android.tv.bean.Drm;
 import com.fongmi.android.tv.bean.EpgData;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.track.LangUtil;
-import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.SubtitleFile;
-import com.fongmi.android.tv.utils.UrlUtil;
-import com.github.catvod.utils.Auth;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 public final class MediaItemFactory {
-
-    private static final String CMG_PAGE = "https://www.yangshipin.cn/tv/home";
 
     public static MediaMetadata buildMetadata(String title, String artist, String artUri) {
         title = TextUtils.isEmpty(title) ? "" : title;
@@ -64,64 +56,28 @@ public final class MediaItemFactory {
     }
 
     public static MediaItem from(PlaySpec spec) {
-        Uri source = spec.getUri();
-        Uri uri = IsoUri.withEditionSelection(source, spec.getIsoEdition());
-        MediaItem item = new MediaItem.Builder().setUri(uri)
-                .setTag(spec.getSabr() == null ? spec.getAuth() : spec.getSabr())
+        Uri uri = spec.getUri();
+        return new MediaItem.Builder().setUri(uri)
+                .setTag(spec.getSabr() != null ? spec.getSabr() : spec.getAuth())
                 .setSubtitleConfigurations(buildSubtitleConfigs(spec))
                 .setDrmConfiguration(buildDrmConfig(spec.getDrm()))
-                .setRequestMetadata(buildRequestMetadata(spec, source))
+                .setRequestMetadata(buildRequestMetadata(spec, uri))
                 .setMediaMetadata(spec.getMetadata())
-                .setAdblock(Setting.isAdblock())
                 .setMimeType(spec.getFormat())
                 .setImageDurationMs(15000)
                 .setMediaId(spec.getKey()).build();
-        return withCmgConfiguration(item);
-    }
-
-    public static MediaItem withCmgConfiguration(MediaItem item) {
-        MediaItem.LocalConfiguration local = item.localConfiguration;
-        if (local == null || MediaSegment.hasSegments(item) || local.tag != null && !(local.tag instanceof Auth.Context)) return item;
-        CmgConfiguration cmg = getCmgConfiguration(local.uri);
-        return cmg == null ? item : item.buildUpon().setTag(new CmgTag((Auth.Context) local.tag, cmg)).build();
-    }
-
-    @Nullable
-    public static CmgConfiguration getCmgConfiguration(Uri uri) {
-        if (ConcatenatingUrl.matches(uri.toString())) return null;
-        Uri source = UrlUtil.resolveProxy(uri);
-        if (!source.isHierarchical() || !("1".equals(source.getQueryParameter("cmg")) || isYangshipin(source))) return null;
-        String pid = source.getQueryParameter("pid");
-        return new CmgConfiguration(TextUtils.isEmpty(pid) ? CMG_PAGE : CMG_PAGE + "?pid=" + Uri.encode(pid));
-    }
-
-    private static boolean isYangshipin(Uri uri) {
-        String host = uri.getHost();
-        String path = uri.getPath();
-        if (host == null || path == null || !path.toLowerCase(Locale.ROOT).endsWith(".m3u8")) return false;
-        return "ysp.cctv.cn".equalsIgnoreCase(host) || host.toLowerCase(Locale.ROOT).endsWith(".ysp.cctv.cn");
-    }
-
-    public static boolean isProxy(MediaItem item) {
-        return item.localConfiguration != null && "proxy".equals(item.localConfiguration.uri.getScheme());
-    }
-
-    public static boolean hasCustomProxyConfiguration(MediaItem item) {
-        MediaItem.LocalConfiguration local = item.localConfiguration;
-        return local != null && "proxy".equals(local.uri.getScheme()) && local.tag != null && !(local.tag instanceof Auth.Context);
-    }
-
-    public record CmgTag(Auth.Context auth, CmgConfiguration configuration) implements CmgConfiguration.Provider {
-
-        @Override
-        public CmgConfiguration getCmgConfiguration() {
-            return configuration;
-        }
     }
 
     private static MediaItem.RequestMetadata buildRequestMetadata(PlaySpec spec, Uri source) {
-        MediaItem.RequestMetadata metadata = new MediaItem.RequestMetadata.Builder().setMediaUri(source).setRtspRange(spec.getRtspRange()).setExtras(PlaybackRequestHeaders.toBundle(spec.getHeaders())).build();
-        return MediaSegment.withSegments(metadata, spec.getSegments(source));
+        Bundle headers = toBundle(spec.getHeaders());
+        headers.remove("rtsp_range");
+        return new MediaItem.RequestMetadata.Builder().setMediaUri(source).setExtras(headers).build();
+    }
+
+    private static Bundle toBundle(Map<String, String> headers) {
+        Bundle bundle = new Bundle();
+        if (headers != null) headers.forEach(bundle::putString);
+        return bundle;
     }
 
     private static List<MediaItem.SubtitleConfiguration> buildSubtitleConfigs(PlaySpec spec) {

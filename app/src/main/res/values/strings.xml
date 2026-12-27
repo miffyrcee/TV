@@ -1,14 +1,9 @@
 <resources xmlns:xliff="http://schemas.android.com/apk/res-auto">
 
     <!-- App -->
-    <string name="app_name">TV</string>
+    <string name="app_name">米米影视</string>
 
     <!-- Live -->
-    <string name="epg_today">Today</string>
-    <string name="epg_tomorrow">Tomorrow</string>
-    <string name="epg_yesterday">Yesterday</string>
-    <string name="epg_day_before_yesterday">Day before yesterday</string>
-    <string name="epg_outside_catchup_range">Outside the configured catch-up range</string>
     <string name="live_pass">Pass</string>
     <string name="live_refresh">Refresh</string>
     <string name="live_line">Line <xliff:g name="name">%s</xliff:g></string>
@@ -54,6 +49,8 @@
     <string name="play_disc_menu_unavailable">Cannot open this disc menu. For BD-J, install Java from Settings → Modules first.</string>
     <string name="play_disc_menu_timeout">Disc menu did not open; try again</string>
     <string name="play_scale">Default</string>
+    <string name="play_fullscreen">Full screen</string>
+    <string name="play_switch_player">Switch player</string>
     <string name="play_config">Config</string>
     <string name="play_change">Change</string>
     <string name="play_invert">Invert</string>
@@ -277,6 +274,54 @@
     <string name="setting_wall">Wallpaper</string>
     <string name="setting_player">Player setting</string>
     <string name="setting_module">Modules</string>
+    <string name="setting_py_source">PY resource manager</string>
+    <string name="setting_app_icon">App icon</string>
+    <string name="icon_style_applied">Icon changed to %1$s</string>
+    <string-array name="icon_style">
+        <item>Holo</item>
+        <item>White</item>
+        <item>Sky</item>
+        <item>Mint</item>
+        <item>Aurora</item>
+    </string-array>
+    <string name="py_source_import">Import PY</string>
+    <string name="py_source_empty">No PY source imported yet</string>
+    <string name="py_source_title">PY resource manager</string>
+    <string name="py_source_remove">Remove</string>
+    <string name="py_source_import_ok">Imported: %1$s</string>
+    <string name="py_source_import_fail">Import failed: %1$s</string>
+    <string name="py_source_removed">Removed: %1$s</string>
+    <string name="py_source_need_python">Installing Python runtime…</string>
+    <string name="py_source_no_bundled">No bundled Python runtime for this CPU</string>
+    <string name="py_source_test">Test all</string>
+    <string name="py_source_test_ok">%1$s parsed: %2$s</string>
+    <string name="py_source_test_fail">%1$s failed: %2$s</string>
+    <string name="py_source_import_multi_ok">Imported %1$d files</string>
+    <string name="py_source_test_summary">Check result: %1$d ok, %2$d with issues</string>
+    <string name="py_source_test_report_title">Parse test result</string>
+    <string name="py_source_test_ok_detail">OK · %1$d categories, %2$d videos</string>
+    <string name="py_source_test_fail_detail">Failed · %1$s</string>
+    <string name="py_source_test_ok_raw">OK · %1$s</string>
+    <string name="py_source_status_ok">OK</string>
+    <string name="py_source_status_fail">Issue</string>
+    <string name="py_check_ok">Looks fine (%1$d lines)</string>
+    <string name="py_check_no_home">No homeContent() found</string>
+    <string name="py_check_no_spider">No "class Spider" found</string>
+    <string name="py_check_unreadable">Cannot read: %1$s</string>
+    <string name="py_check_empty">Empty file</string>
+    <string name="py_check_missing">File not found</string>
+    <string name="py_source_select_none">No file selected</string>
+    <string name="py_source_drag_hint">Drag items to reorder</string>
+    <string name="py_source_drag_tip">Long-press an item and drag to sort</string>
+    <string name="py_source_move_tip">Move with Up/Down, press OK to finish</string>
+    <string name="py_source_move_done">Order saved</string>
+    <string name="py_private_title">PY private group</string>
+    <string name="py_private_empty">No private PY source yet</string>
+    <string name="py_private_enable">Enable private group</string>
+    <string name="py_private_enabled">Private group enabled: its sources appear in the site list</string>
+    <string name="py_private_disabled">Private group disabled: its sources are hidden from the site list</string>
+    <string name="py_source_longpress_private">Long-press to open the private group</string>
+    <string name="menu_select_file">Select PY files</string>
     <string name="setting_danmaku">Danmaku setting</string>
     <string name="setting_incognito">Incognito mode</string>
     <string name="setting_theme_color">Theme color</string>
@@ -289,6 +334,11 @@
     <string name="setting_backup">Backup</string>
     <string name="setting_restore">Restore</string>
     <string name="setting_version">Version</string>
+    <string name="setting_disclaimer">Disclaimer</string>
+    <string name="setting_disclaimer_hint">Read</string>
+    <string name="disclaimer_title">Disclaimer</string>
+    <string name="setting_license">Open-source license (GPL-3.0)</string>
+    <string name="license_title">GNU General Public License v3.0</string>
     <string name="setting_choose">Choose</string>
     <string name="setting_off">Off</string>
     <string name="setting_on">On</string>
@@ -372,7 +422,6 @@
     <string name="player_mpv_conf">mpv.conf</string>
     <string name="player_mpv_gpu_next">gpu-next</string>
     <string name="player_mpv_vulkan">Vulkan</string>
-    <string name="player_mpv_direct_video_output">Direct video output</string>
     <string name="player_motion_restart">Applies the next time you open a video</string>
     <string name="player_motion">Frame interpolation</string>
     <string name="player_motion_fps">%1$d fps</string>
@@ -433,7 +482,7 @@
     <string name="error_video_effect_unsupported">Video settings are unavailable for the current playback mode</string>
     <string name="error_video_effect_drm">Video settings are unavailable for DRM video</string>
     <string name="error_video_effect_tunnel">Video settings are unavailable in tunnel mode</string>
-    <string name="error_video_effect_mpv_direct_output">Video settings are unavailable during direct video output</string>
+    <string name="error_video_effect_dolby_vision_passthrough">Video settings are unavailable for Dolby Vision passthrough</string>
     <string name="error_play_tvbus">Error code: <xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">No play data</string>
     <string name="error_empty">Nothing here 👀</string>
@@ -552,14 +601,8 @@
     <string name="decoder_mode_hardware_detail">Hardware MediaCodec decoding only</string>
     <string name="decoder_mode_software">Software decode</string>
     <string name="decoder_mode_software_detail">Software MediaCodec decoding only</string>
-    <string name="decoder_mode_ffmpeg">FFmpeg software</string>
+    <string name="decoder_mode_ffmpeg">Software</string>
     <string name="decoder_mode_ffmpeg_detail">FFmpeg software decoding</string>
-    <string name="decoder_preferred">Preferred decoder</string>
-    <string name="decoder_preferred_detail">Choose a system decoder for the current format</string>
-    <string name="decoder_preferred_unavailable">No decoder choices are available for the current track.</string>
-    <string name="decoder_preferred_name_unavailable">%1$s is unavailable for the current track</string>
-    <string name="decoder_mode_ffmpeg_audio_detail">Decode audio locally with FFmpeg and output PCM</string>
-    <string name="decoder_mode_ffmpeg_audio_update">Update the MPV module to use FFmpeg audio decoding.</string>
     <string name="decoder_mode_unavailable">This engine has no selectable decoder modes.</string>
 
     <string name="dialog_action_search_subtitles">Search subtitles</string>
@@ -742,4 +785,73 @@
     <string name="content_translation_ocr_korean">Korean</string>
     <string name="content_translation_ocr_progress">Recognizing subtitles %1$d</string>
 
+    <string name="danmaku_enable">Enable danmaku</string>
+    <string name="danmaku_color">Danmaku color</string>
+    <string name="danmaku_color_random">Random</string>
+    <string name="danmaku_speed_title">Speed</string>
+    <string name="danmaku_area">Display area</string>
+    <string name="danmaku_fps_title">Frame rate</string>
+    <string name="danmaku_follow_speed">Follow playback speed</string>
+    <string name="danmaku_service_title">Danmaku service</string>
+    <string name="danmaku_service_auto">Auto</string>
+    <string name="danmaku_api_hint">Search API URL</string>
+    <string name="danmaku_name_hint">Custom name</string>
+    <string name="danmaku_name">Danmaku name</string>
+    <string name="danmaku_toggle_off">Turn off danmaku</string>
+    <string name="danmaku_toggle_on">Turn on danmaku</string>
+    <string name="danmaku_reload">Reload danmaku</string>
+    <string name="danmaku_search_title">Search danmaku</string>
+    <string name="danmaku_search">Search</string>
+    <string name="danmaku_search_hint">Title keyword</string>
+    <string name="danmaku_search_episode_hint">Episode (optional)</string>
+    <string name="danmaku_search_empty">No danmaku found</string>
+    <string name="danmaku_loading">Loading danmaku…</string>
+    <string name="danmaku_loaded">Danmaku loaded: %1$d</string>
+    <string name="danmaku_not_found">No danmaku source for this video</string>
+    <string name="danmaku_seek_desc">Drag the heart to adjust</string>
+    <string name="danmaku_auto_on_hint">On: collect danmaku automatically (search API + DandanPlay)</string>
+    <string name="danmaku_auto_off_hint">Off: only use the search APIs you added below</string>
+    <string name="danmaku_api_list_title">Search API list</string>
+    <string name="danmaku_api_add">Add</string>
+    <string name="danmaku_api_empty">No search API yet, tap Add</string>
+    <string name="danmaku_api_delete_confirm">Delete this search API?</string>
+    <string name="danmaku_api_name">API name</string>
+    <string name="version_check">Check for updates</string>
+    <string name="version_checking">Checking for updates…</string>
+    <string name="version_no_update">Already the latest version</string>
+    <string name="version_new_found">New version %s found</string>
+    <string name="version_ignore">Ignore</string>
+    <string name="version_download">Download</string>
+    <string name="version_downloading">Downloading %d%%</string>
+    <string name="version_download_failed">Download failed: %s</string>
+    <string name="version_install">Install</string>
+    <string name="version_latest_hint">Tap to check for updates</string>
+    <string name="setting_about">About</string>
+    <string name="about_privacy_title">Privacy policy</string>
+    <string name="about_disclaimer_title">Disclaimer</string>
+    <string name="about_open_repo">View project repository</string>
+    <string name="about_repo_url">https://github.com/JTYAD/qianying-tv</string>
+    <string name="about_source">Based on FongMi/TV 5.9.4 (GPL-3.0), modified since 2026-12-20. Free &amp; open source forever.</string>
+    <string name="danmaku_api_pushed">Danmaku API received from phone</string>
+    <string name="danmaku_api_push">Danmaku API</string>
+    <string name="danmaku_api_push_hint">Fill in a danmaku search API and tap Send; it will be written into the TV danmaku settings.</string>
+    <string name="danmaku_api_push_sent">Danmaku API sent to device</string>
+    <string name="danmaku_api_push_empty">Please fill in the danmaku API URL</string>
+    <string name="version_downloading_btn">Downloading…</string>
+    <string name="danmaku_api_test">Check</string>
+    <string name="danmaku_api_testing">Checking danmaku APIs…</string>
+    <string name="danmaku_api_test_ok">OK · %1$s → %2$d source(s), %3$d danmaku</string>
+    <string name="danmaku_api_test_empty">No result · %1$s</string>
+    <string name="danmaku_api_test_fail">Failed · %1$s: %2$s</string>
+    <string name="danmaku_api_test_none">No search API to check</string>
+    <string name="danmaku_api_test_auto">Auto collect: %1$d source(s), %2$d danmaku</string>
+    <string name="danmaku_api_test_auto_empty">Auto collect found nothing for this title</string>
+    <string name="danmaku_api_test_auto_fail">Auto collect failed: %1$s</string>
+    <string name="web_qrcode_title">Scan to configure</string>
+    <string name="web_qrcode_hint">Scan with your phone to configure on the web page; it syncs back to this TV</string>
+    <string name="web_qrcode_open">Open on TV</string>
+    <string name="config_update_node">Update config</string>
+    <string name="config_update_node_done">Config is up to date</string>
+    <string name="config_update_node_updated">Config updated</string>
+    <string name="config_update_node_kept">Update failed, kept cached config: %1$s</string>
 </resources>

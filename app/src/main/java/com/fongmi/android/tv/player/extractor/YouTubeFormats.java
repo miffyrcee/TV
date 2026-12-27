@@ -1,17 +1,15 @@
 package com.fongmi.android.tv.player.extractor;
 
+import android.media.MediaCodecInfo.CodecProfileLevel;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
+import android.os.Build;
+import android.view.Display;
+
 import androidx.annotation.Nullable;
-import androidx.media3.common.C;
-import androidx.media3.common.ColorInfo;
-import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
-import androidx.media3.decoder.ffmpeg.FfmpegLibrary;
-import androidx.media3.exoplayer.DecoderMode;
-import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
-import androidx.media3.exoplayer.mediacodec.VideoDecoderSupport;
 
 import com.fongmi.android.tv.App;
-import com.fongmi.android.tv.player.engine.PlayerEngine.Type;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.runtime.NewPipeRuntime.Video;
 
@@ -21,57 +19,81 @@ import java.util.stream.Collectors;
 
 final class YouTubeFormats {
 
-    private final VideoDecoderSupport decoders;
+    private final MediaCodecList decoders;
+    private final int[] hdrTypes;
 
     YouTubeFormats() {
-        decoders = new VideoDecoderSupport(App.get() == null ? null : ResUtil.getDisplay(App.get()));
+        this(new MediaCodecList(MediaCodecList.REGULAR_CODECS), getHdrTypes());
+    }
+
+    YouTubeFormats(MediaCodecList decoders, int[] hdrTypes) {
+        this.decoders = decoders;
+        this.hdrTypes = hdrTypes;
+    }
+
+    private static int[] getHdrTypes() {
+        if (App.get() == null) return new int[0];
+        Display display = ResUtil.getDisplay(App.get());
+        if (display == null) return new int[0];
+        if (Build.VERSION.SDK_INT >= 34) return display.getMode().getSupportedHdrTypes();
+        Display.HdrCapabilities capabilities = display.getHdrCapabilities();
+        return capabilities == null ? new int[0] : capabilities.getSupportedHdrTypes();
     }
 
     @Nullable
     static String hdrLabel(Video video) {
         int transfer = transfer(video);
-        if (transfer == C.COLOR_TRANSFER_ST2084) return "HDR (PQ)";
-        if (transfer == C.COLOR_TRANSFER_HLG) return "HLG";
+        if (transfer == MediaFormat.COLOR_TRANSFER_ST2084) return "HDR (PQ)";
+        if (transfer == MediaFormat.COLOR_TRANSFER_HLG) return "HLG";
         return video.hdr() ? "HDR" : null;
     }
 
-    @Nullable
-    static ColorInfo colorInfo(Video video) {
-        int transfer = transfer(video);
-        return transfer == Format.NO_VALUE ? null : new ColorInfo.Builder().setColorTransfer(transfer).build();
-    }
-
     private static int transfer(Video video) {
-        if ("COLOR_TRANSFER_CHARACTERISTICS_SMPTEST2084".equals(video.transfer())) return C.COLOR_TRANSFER_ST2084;
-        if ("COLOR_TRANSFER_CHARACTERISTICS_ARIB_STD_B67".equals(video.transfer())) return C.COLOR_TRANSFER_HLG;
-        return Format.NO_VALUE;
+        if ("COLOR_TRANSFER_CHARACTERISTICS_SMPTEST2084".equals(video.transfer())) return MediaFormat.COLOR_TRANSFER_ST2084;
+        if ("COLOR_TRANSFER_CHARACTERISTICS_ARIB_STD_B67".equals(video.transfer())) return MediaFormat.COLOR_TRANSFER_HLG;
+        return 0;
     }
 
-    boolean supports(Video video, Type type, androidx.media3.common.DecoderMode mode) throws MediaCodecUtil.DecoderQueryException {
-        if (type == Type.EXO) return supportsSabr(video, DecoderMode.fromCommonDecoderMode(mode));
-        Format format = toFormat(video);
-        if (mode == androidx.media3.common.DecoderMode.HARDWARE) return decoders.supports(format, hdrLabel(video) != null, DecoderMode.HARDWARE);
-        return FfmpegLibrary.supportsFormat(format);
-    }
-
-    boolean supportsSabr(Video video, DecoderMode mode) throws MediaCodecUtil.DecoderQueryException {
-        Format format = toFormat(video);
-        boolean hdr = hdrLabel(video) != null;
-        if (mode == DecoderMode.AUTO && decoders.supports(format, hdr)) return true;
-        if (mode == DecoderMode.HARDWARE || mode == DecoderMode.SOFTWARE) return decoders.supports(format, hdr, mode);
-        return !hdr && FfmpegLibrary.supportsVideoOutput(format);
+    private boolean supportsTransfer(int transfer) {
+        for (int type : hdrTypes) {
+            if (type == Display.HdrCapabilities.HDR_TYPE_HDR10 && transfer == MediaFormat.COLOR_TRANSFER_ST2084) return true;
+            if (type == Display.HdrCapabilities.HDR_TYPE_HLG && transfer == MediaFormat.COLOR_TRANSFER_HLG) return true;
+        }
+        return false;
     }
 
     boolean supports(Video video) {
-        return decoders.supports(toFormat(video), hdrLabel(video) != null);
+        MediaFormat format = platformFormat(video);
+        return format != null && decoders.findDecoderForFormat(format) != null;
     }
 
-    private Format toFormat(Video video) {
-        Format.Builder format = new Format.Builder().setSampleMimeType(MimeTypes.getMediaMimeType(video.track().codec())).setCodecs(video.track().codec()).setColorInfo(colorInfo(video));
-        if (video.width() != null) format.setWidth(video.width());
-        if (video.height() != null) format.setHeight(video.height());
-        if (video.framerate() != null) format.setFrameRate(video.framerate());
-        return format.build();
+    @Nullable
+    private MediaFormat platformFormat(Video video) {
+        String mime = MimeTypes.getMediaMimeType(video.track().codec());
+        if (mime == null || video.width() == null || video.height() == null) return null;
+        int transfer = transfer(video);
+        if (hdrLabel(video) != null && !supportsTransfer(transfer)) return null;
+        MediaFormat format = MediaFormat.createVideoFormat(mime, video.width(), video.height());
+        if (video.framerate() != null) format.setInteger(MediaFormat.KEY_FRAME_RATE, video.framerate());
+        if (transfer != 0) format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, transfer);
+        if (MimeTypes.VIDEO_AV1.equals(mime)) {
+            if (Build.VERSION.SDK_INT < 29) return null;
+            if (transfer == MediaFormat.COLOR_TRANSFER_ST2084) format.setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.AV1ProfileMain10HDR10);
+            else if (transfer != 0 || isAv1Main10(video.track().codec())) format.setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.AV1ProfileMain10);
+        } else if (MimeTypes.VIDEO_VP9.equals(mime)) {
+            if (transfer == MediaFormat.COLOR_TRANSFER_ST2084) format.setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.VP9Profile2HDR);
+            else if (transfer != 0 || isVp9Profile2(video.track().codec())) format.setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.VP9Profile2);
+        }
+        return format;
+    }
+
+    private boolean isAv1Main10(String codec) {
+        String[] parts = codec.split("\\.", 5);
+        return parts.length >= 4 && parts[3].equals("10");
+    }
+
+    private boolean isVp9Profile2(String codec) {
+        return codec.startsWith("vp9.2") || codec.startsWith("vp09.02");
     }
 
     Set<Video> preferred(List<Video> videos) {

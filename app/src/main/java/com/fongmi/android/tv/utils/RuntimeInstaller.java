@@ -45,6 +45,7 @@ import okhttp3.Response;
 public class RuntimeInstaller {
 
     public static final String RESULT = "com.fongmi.android.tv.RUNTIME_INSTALL_RESULT";
+    private static final long DOWNLOAD_TIMEOUT = 120_000L;
     private static final String INSTALL_REQUEST = "runtimeInstallRequest";
     private static final String INSTALL_PACKAGE = "runtimeInstallPackage";
     private static final String INSTALL_VERSION = "runtimeInstallVersion";
@@ -86,8 +87,26 @@ public class RuntimeInstaller {
         return asset;
     }
 
+    private static String catalogUrl;
+    private static JSONObject catalogCache;
+    private static long catalogAt;
+    private static final long CATALOG_TTL = 5 * 60 * 1000L;
+
+    private static synchronized JSONObject cachedCatalog(String url) {
+        if (catalogCache != null && url.equals(catalogUrl) && System.currentTimeMillis() - catalogAt < CATALOG_TTL) return catalogCache;
+        return null;
+    }
+
+    private static synchronized void storeCatalog(String url, JSONObject catalog) {
+        catalogUrl = url;
+        catalogCache = catalog;
+        catalogAt = System.currentTimeMillis();
+    }
+
     private static JSONObject getCatalog(String url, CancellationSignal signal) throws IOException {
         signal.throwIfCanceled();
+        JSONObject cached = cachedCatalog(url);
+        if (cached != null) return cached;
         Call call = OkHttp.client().newCall(new Request.Builder().url(url).build());
         signal.setOnCancelListener(call::cancel);
         try (Response response = call.execute()) {
@@ -95,6 +114,7 @@ public class RuntimeInstaller {
             if (!response.isSuccessful()) throw new IOException("Runtime catalog HTTP " + response.code());
             JSONObject catalog = new JSONObject(response.body().string());
             signal.throwIfCanceled();
+            storeCatalog(url, catalog);
             return catalog;
         } catch (JSONException e) {
             throw new IOException("Invalid runtime catalog", e);
@@ -177,7 +197,7 @@ public class RuntimeInstaller {
         boolean complete = false;
         Throwable failure = null;
         try {
-            Download.create(update.url(), file).size(update.size()).get(signal, progress == null ? null : (total, downloaded, percent) -> progress.onProgress(update.size(), downloaded, 100f * downloaded / update.size()));
+            Download.create(update.url(), file).size(update.size()).threads(4).factory(OkHttp.client(true, DOWNLOAD_TIMEOUT)).get(signal, progress == null ? null : (total, downloaded, percent) -> progress.onProgress(update.size(), downloaded, 100f * downloaded / update.size()));
             signal.throwIfCanceled();
             verifyDownload(module, asset, update, file);
             signal.throwIfCanceled();

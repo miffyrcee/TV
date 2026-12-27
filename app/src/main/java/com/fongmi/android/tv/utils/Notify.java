@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.utils;
 
+import com.fongmi.android.tv.ui.dialog.GlassAlertBuilder;
 import android.Manifest;
 import android.app.Notification;
 import android.content.Context;
@@ -51,13 +52,36 @@ public class Notify {
     public static String getError(Throwable e) {
         RuntimeModule.MissingException missing = RuntimeModule.MissingException.find(e);
         if (missing != null) return getMissingModuleMessage(missing.module);
+        String python = getPythonError(e);
+        if (python != null) return python;
         for (Throwable current = e; current != null; current = current.getCause()) if (current instanceof ExtractException) return current.getMessage();
         for (Throwable current = e; current != null; current = current.getCause()) if (current instanceof SpiderLoadException) return ResUtil.getString(R.string.error_spider_load);
         return null;
     }
 
+    /** Python 片源抛异常时把原始信息透出来，否则失败会被当成“没内容”静默掉。 */
+    private static String getPythonError(Throwable e) {
+        for (Throwable current = e; current != null; current = current.getCause()) {
+            String name = current.getClass().getName();
+            if (!name.startsWith("com.chaquo.") && !name.startsWith("com.fongmi.chaquo.")) continue;
+            String message = current.getMessage();
+            if (TextUtils.isEmpty(message)) continue;
+            message = message.trim();
+            return message.length() > 400 ? message.substring(0, 400) : message;
+        }
+        return null;
+    }
+
     public static String getMissingModuleMessage(RuntimeModule module) {
-        return ResUtil.getString(R.string.error_module_missing, ModuleUtil.getTitle(App.get(), module));
+        return ResUtil.getString(R.string.error_module_missing, getModuleTitle(module));
+    }
+
+    private static String getModuleTitle(RuntimeModule module) {
+        return switch (module) {
+            case THUNDER -> ResUtil.getString(R.string.module_thunder);
+            case OCR -> ResUtil.getString(R.string.module_ocr);
+            default -> module.title;
+        };
     }
 
     public static void show(Notification notification) {
@@ -87,7 +111,7 @@ public class Notify {
 
     private void create(Context context) {
         ViewProgressBinding binding = ViewProgressBinding.inflate(LayoutInflater.from(context));
-        mDialog = new MaterialAlertDialogBuilder(context).setView(binding.getRoot()).create();
+        mDialog = new GlassAlertBuilder(context).setView(binding.getRoot()).create();
         mDialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         mDialog.show();
     }
