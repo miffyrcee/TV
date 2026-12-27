@@ -222,6 +222,7 @@ jobs:
             TASKS+=(":app:assembleMobile${CAP_TYPE}")
           fi
           EXTRA_ARGS=(
+            "-Dorg.gradle.jvmargs=-Xmx6144m -Dfile.encoding=UTF-8 --add-exports jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED"
             "-PtvVersionCode=${BUILD_VERSION_CODE}"
             "-PtvVersionName=${BUILD_VERSION_NAME}"
           )
@@ -233,7 +234,7 @@ jobs:
             EXTRA_ARGS+=("-PtvAppIdSuffix=${APP_ID_SUFFIX}")
           fi
           chmod +x ./gradlew
-          ./gradlew "${TASKS[@]}" "${EXTRA_ARGS[@]}" --stacktrace
+          ./gradlew "${TASKS[@]}" "${EXTRA_ARGS[@]}" --no-parallel --stacktrace
 
       - name: Collect APKs
         env:
