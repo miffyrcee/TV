@@ -86,6 +86,6 @@ public class DepotDialog extends BaseAlertDialog implements DepotAdapter.OnClick
     public void onStart() {
         super.onStart();
         if (adapter.getItemCount() == 0) dismiss();
-        else setLandscapeWidth(0.5f);
+        else if (ResUtil.isLand(requireContext())) setWidth(0.5f);
     }
 }

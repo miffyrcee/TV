@@ -118,7 +118,7 @@ public final class MpvScriptSession {
         String scriptGeneration = Long.toString(generation);
         Map<File, MpvScripts.Item> scripts = new LinkedHashMap<>();
         for (MpvScripts.Item item : items) if (item.automatic && item.enabled) prepareStartupScript(item, scriptGeneration, scripts);
-        player.setStartupScripts(new ArrayList<>(scripts.keySet()), (file, success) -> onStartupLoadResult(generation, scripts.get(file), success));
+        player.setStartupScripts(new ArrayList<>(scripts.keySet()));
     }
 
     private void clearStartupState() {
