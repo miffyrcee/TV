@@ -101,6 +101,8 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     private void setOtherText() {
         mBinding.themeColorText.setText(getThemeText());
         mBinding.dohText.setText(getDohList()[getDohIndex()]);
+        mBinding.proxyText.setText(Setting.getProxy().isEmpty() ? Setting.getSwitch(false) : Setting.getProxy());
+        mBinding.bootLiveText.setText(Setting.getSwitch(com.fongmi.android.tv.setting.LiveSetting.isBoot()));
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
         mBinding.sizeText.setText((size = ResUtil.getStringArray(R.array.select_size))[PlayerSetting.getSize()]);
     }
@@ -118,6 +120,8 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     protected void initEvent() {
         mBinding.vod.setOnClickListener(this::onVod);
         mBinding.doh.setOnClickListener(this::setDoh);
+        mBinding.proxy.setOnClickListener(this::onProxy);
+        mBinding.bootLive.setOnClickListener(this::setBootLive);
         mBinding.live.setOnClickListener(this::onLive);
         mBinding.wall.setOnClickListener(this::onWall);
         mBinding.size.setOnClickListener(this::setSize);
@@ -289,6 +293,16 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     private void setIncognito(View view) {
         Setting.putIncognito(!Setting.isIncognito());
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
+    }
+
+    private void onProxy(View view) {
+        com.fongmi.android.tv.ui.dialog.ProxyDialog.show(this, () -> mBinding.proxyText.setText(Setting.getProxy().isEmpty() ? Setting.getSwitch(false) : Setting.getProxy()));
+    }
+
+    private void setBootLive(View view) {
+        boolean next = !com.fongmi.android.tv.setting.LiveSetting.isBoot();
+        com.fongmi.android.tv.setting.LiveSetting.putBoot(next);
+        mBinding.bootLiveText.setText(Setting.getSwitch(next));
     }
 
     private void setSize(View view) {

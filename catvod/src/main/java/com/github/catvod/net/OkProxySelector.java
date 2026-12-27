@@ -18,6 +18,7 @@ public class OkProxySelector extends ProxySelector {
     private final List<Proxy> proxy;
     private final ProxySelector system;
     private volatile int generation;
+    private volatile Proxy global;
     private boolean authSet;
 
     public OkProxySelector() {
@@ -31,6 +32,23 @@ public class OkProxySelector extends ProxySelector {
         items.forEach(Proxy::init);
         proxy.addAll(items);
         proxy.sort(null);
+    }
+
+    public synchronized void setGlobal(String url) {
+        generation++;
+        if (url == null || url.trim().isEmpty()) {
+            global = null;
+            return;
+        }
+        String json = "{\"name\":\"global\",\"hosts\":[\"*\"],\"urls\":[\"" + url.trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\"]}";
+        List<Proxy> items = Proxy.arrayFrom(com.google.gson.JsonParser.parseString("[" + json + "]"));
+        if (!items.isEmpty()) {
+            Proxy item = items.get(0);
+            item.init();
+            global = item.getProxies().isEmpty() ? null : item;
+        } else {
+            global = null;
+        }
     }
 
     public synchronized void clear() {
@@ -49,19 +67,22 @@ public class OkProxySelector extends ProxySelector {
 
     @Override
     public List<java.net.Proxy> select(URI uri) {
-        if (proxy.isEmpty() || uri.getHost() == null || "127.0.0.1".equals(uri.getHost())) return fallback(uri);
-        return getProxies(uri, find(uri));
+        if (uri == null || uri.getHost() == null || "127.0.0.1".equals(uri.getHost())) return fallback(uri);
+        Proxy item = find(uri);
+        if (item == null) item = global;
+        return getProxies(uri, item);
     }
 
     Policy policy(URI uri, Policy previous) {
         Proxy item = find(uri);
         if (item == null && canInherit(uri, previous)) item = previous.rule;
+        if (item == null && uri != null && uri.getHost() != null && !"127.0.0.1".equals(uri.getHost())) item = global;
         List<java.net.Proxy> proxies = getProxies(uri, item);
         return new Policy(uri, item, proxies, system, generation);
     }
 
     private boolean canInherit(URI uri, Policy previous) {
-        return previous != null && previous.rule != null && previous.generation == generation && proxy.contains(previous.rule) && !previous.rule.getProxies().isEmpty() && uri.getHost() != null && !"127.0.0.1".equals(uri.getHost());
+        return previous != null && previous.rule != null && previous.generation == generation && (proxy.contains(previous.rule) || previous.rule == global) && !previous.rule.getProxies().isEmpty() && uri.getHost() != null && !"127.0.0.1".equals(uri.getHost());
     }
 
     private List<java.net.Proxy> getProxies(URI uri, Proxy item) {

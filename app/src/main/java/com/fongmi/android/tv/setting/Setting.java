@@ -35,6 +35,14 @@ public class Setting {
         Prefers.put("ua", ua);
     }
 
+    public static String getProxy() {
+        return Prefers.getString("proxy");
+    }
+
+    public static void putProxy(String proxy) {
+        Prefers.put("proxy", proxy);
+    }
+
     public static String getKeyword() {
         return Prefers.getString("keyword");
     }

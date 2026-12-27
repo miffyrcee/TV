@@ -267,6 +267,9 @@
     <string name="setting_live">Live</string>
     <string name="setting_depot">Multi-source</string>
     <string name="setting_depot_refresh">Refresh</string>
+    <string name="setting_proxy">Proxy</string>
+    <string name="setting_proxy_hint">http://host:port or socks5://host:port</string>
+    <string name="setting_boot_live">Launch Live</string>
     <string name="setting_wall">Wallpaper</string>
     <string name="setting_player">Player setting</string>
     <string name="setting_module">Modules</string>

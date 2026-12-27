@@ -266,6 +266,9 @@
     <string name="setting_live">直播</string>
     <string name="setting_depot">多源</string>
     <string name="setting_depot_refresh">刷新当前源</string>
+    <string name="setting_proxy">代理</string>
+    <string name="setting_proxy_hint">http://地址:端口 或 socks5://地址:端口</string>
+    <string name="setting_boot_live">启动直播</string>
     <string name="setting_wall">壁纸</string>
     <string name="setting_player">播放设置</string>
     <string name="setting_module">模块管理</string>
