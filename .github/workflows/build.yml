@@ -32,7 +32,7 @@ on:
         default: ".mimi"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -65,20 +65,59 @@ jobs:
 
       - name: Restore native AAR dependencies
         env:
-          MPV_AAR_URL: ${{ secrets.MPV_AAR_URL }}
-          FFMPEG_AAR_URL: ${{ secrets.FFMPEG_AAR_URL }}
+          GH_TOKEN: ${{ github.token }}
+          AAR_BUNDLE_URL: ${{ secrets.AAR_BUNDLE_URL }}
+          AAR_SOURCE_REF: e00a5294b9cc85cd1c901c23ed6070bfcd1168a2
         run: |
           mkdir -p app/libs
-          if [ ! -f app/libs/lib-mpvplayer-release.aar ] && [ -n "$MPV_AAR_URL" ]; then
-            curl -fsSL "$MPV_AAR_URL" -o app/libs/lib-mpvplayer-release.aar
+          if [ -n "$AAR_BUNDLE_URL" ]; then
+            echo "Downloading AAR bundle from AAR_BUNDLE_URL secret..."
+            curl -fsSL "$AAR_BUNDLE_URL" -o /tmp/lib-aars.tar.gz
+            tar -C app/libs -xzf /tmp/lib-aars.tar.gz
+          elif gh release download libs-v1 --repo "$GITHUB_REPOSITORY" --pattern "lib-aars.tar.gz" --dir /tmp; then
+            echo "Restored AAR bundle from release libs-v1."
+            tar -C app/libs -xzf /tmp/lib-aars.tar.gz
+          else
+            echo "Release libs-v1 not found; fetching 17 lib-*.aar files from pinned source ($AAR_SOURCE_REF)..."
+            BASE_URL="https://raw.githubusercontent.com/xcnb520/FongMi-TV-redesign/${AAR_SOURCE_REF}/app/libs"
+            AARS=(
+              lib-common-release.aar
+              lib-container-release.aar
+              lib-database-release.aar
+              lib-datasource-okhttp-release.aar
+              lib-datasource-release.aar
+              lib-decoder-ffmpeg-release.aar
+              lib-decoder-release.aar
+              lib-effect-release.aar
+              lib-exoplayer-dash-release.aar
+              lib-exoplayer-hls-release.aar
+              lib-exoplayer-release.aar
+              lib-exoplayer-rtsp-release.aar
+              lib-extractor-release.aar
+              lib-mpvplayer-release.aar
+              lib-session-release.aar
+              lib-ui-danmaku-release.aar
+              lib-ui-release.aar
+            )
+            for aar in "${AARS[@]}"; do
+              curl -fsSL "${BASE_URL}/${aar}" -o "app/libs/${aar}"
+            done
+            python3 - <<'PY'
+          import pathlib, zipfile
+          for aar in sorted(pathlib.Path("app/libs").glob("lib-*.aar")):
+              with zipfile.ZipFile(aar) as z:
+                  if z.testzip() is not None:
+                      raise SystemExit(f"Corrupted AAR: {aar}")
+          print("Verified all 17 AAR archives.")
+          PY
+            tar -C app/libs -czf /tmp/lib-aars.tar.gz "${AARS[@]}"
+            gh release create libs-v1 /tmp/lib-aars.tar.gz \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Native Media3/MPV AAR Bundle (libs-v1)" \
+              --notes "Prebuilt lib-*.aar bundle (17 Media3/MPV/FFmpeg AARs) cached for manual APK builds." \
+              --prerelease || true
           fi
-          if [ ! -f app/libs/lib-decoder-ffmpeg-release.aar ] && [ -n "$FFMPEG_AAR_URL" ]; then
-            curl -fsSL "$FFMPEG_AAR_URL" -o app/libs/lib-decoder-ffmpeg-release.aar
-          fi
-          if [ ! -f app/libs/lib-mpvplayer-release.aar ] || [ ! -f app/libs/lib-decoder-ffmpeg-release.aar ]; then
-            echo "::error::Missing gitignored app/libs/lib-mpvplayer-release.aar or app/libs/lib-decoder-ffmpeg-release.aar. Configure MPV_AAR_URL and FFMPEG_AAR_URL repository secrets."
-            exit 1
-          fi
+          ls -lh app/libs/
 
       - name: Prepare signing keystore and local.properties
         env:
