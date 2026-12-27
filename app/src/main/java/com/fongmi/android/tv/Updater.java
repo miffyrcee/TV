@@ -154,7 +154,7 @@ public class Updater {
         String tag = release.optString("tag_name");
         String name = tag.startsWith("v") ? tag.substring(1) : tag;
         String desc = Github.getNotes(release.optString("body"), BuildConfig.FLAVOR);
-        JSONObject asset = Github.getAsset(release, filename);
+        JSONObject asset = Github.findAsset(release, filename);
         UpdatePackage update = new UpdatePackage(name, asset.optString("browser_download_url"), asset.optLong("size"), asset.isNull("digest") ? "" : asset.optString("digest"));
         File cached = verifyCachedApk(update);
         App.post(() -> onReleaseChecked(update, desc, cached));

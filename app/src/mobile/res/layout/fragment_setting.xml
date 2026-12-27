@@ -78,19 +78,10 @@
                     android:id="@+id/vodDepot"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="12dp"
                     android:background="@drawable/shape_item"
                     android:contentDescription="@string/setting_depot"
                     android:padding="7dp"
                     android:src="@drawable/ic_setting_depot" />
-
-                <androidx.appcompat.widget.AppCompatImageView
-                    android:id="@+id/vodHistory"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/shape_item"
-                    android:padding="7dp"
-                    android:src="@drawable/ic_setting_history" />
 
             </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -144,19 +135,10 @@
                     android:id="@+id/liveDepot"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="12dp"
                     android:background="@drawable/shape_item"
                     android:contentDescription="@string/setting_depot"
                     android:padding="7dp"
                     android:src="@drawable/ic_setting_depot" />
-
-                <androidx.appcompat.widget.AppCompatImageView
-                    android:id="@+id/liveHistory"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/shape_item"
-                    android:padding="7dp"
-                    android:src="@drawable/ic_setting_history" />
 
             </androidx.appcompat.widget.LinearLayoutCompat>
 

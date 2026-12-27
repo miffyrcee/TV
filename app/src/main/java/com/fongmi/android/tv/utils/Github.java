@@ -5,7 +5,7 @@ import org.json.JSONObject;
 
 public class Github {
 
-    private static final String REPO = "FongMi/Release";
+    private static final String REPO = "miffyrcee/TV";
 
     public static String getReleases() {
         return "https://api.github.com/repos/" + REPO + "/releases?per_page=100";
@@ -17,7 +17,7 @@ public class Github {
         JSONObject selected = null;
         for (int i = 0; i < releases.length(); i++) {
             JSONObject release = releases.optJSONObject(i);
-            if (release == null || release.optBoolean("draft") || release.optBoolean("prerelease") || getAsset(release, filename) == null) continue;
+            if (release == null || release.optBoolean("draft") || release.optBoolean("prerelease") || findAsset(release, filename) == null) continue;
             int[] candidate = version(release.optString("tag_name"));
             if (candidate == null) continue;
             if (isNewer(candidate, latest)) {
@@ -28,15 +28,33 @@ public class Github {
         return selected;
     }
 
+    public static JSONObject findAsset(JSONObject release, String filename) {
+        JSONObject asset = getAsset(release, filename);
+        return asset != null ? asset : getAsset(release, "MimiTV-" + filename);
+    }
+
     private static boolean isNewer(int[] candidate, int[] current) {
         for (int i = 0; i < current.length; i++) if (candidate[i] != current[i]) return candidate[i] > current[i];
         return false;
     }
 
     private static int[] version(String tag) {
-        String[] parts = (tag.startsWith("v") ? tag.substring(1) : tag).split("\\.", -1);
+        String raw = tag.startsWith("v") ? tag.substring(1) : tag;
+        int build = 0;
+        int dash = raw.indexOf('-');
+        if (dash >= 0) {
+            String suffix = raw.substring(dash + 1);
+            if (!suffix.matches("[0-9]+")) return null;
+            try {
+                build = Integer.parseInt(suffix);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+            raw = raw.substring(0, dash);
+        }
+        String[] parts = raw.split("\\.", -1);
         if (parts.length != 3) return null;
-        int[] version = new int[3];
+        int[] version = new int[4];
         try {
             for (int i = 0; i < parts.length; i++) {
                 if (!parts[i].matches("[0-9]+")) return null;
@@ -45,6 +63,7 @@ public class Github {
         } catch (NumberFormatException e) {
             return null;
         }
+        version[3] = build;
         return version;
     }
 

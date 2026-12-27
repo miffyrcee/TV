@@ -203,7 +203,16 @@ jobs:
           FLAVOR: ${{ inputs.flavor }}
           BUILD_TYPE: ${{ inputs.build_type }}
           APP_ID_SUFFIX: ${{ inputs.app_id_suffix }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
+          BASE_CODE="$(sed -n 's/.*getOrElse(\([0-9][0-9]*\)).*/\1/p' app/build.gradle | head -n1)"
+          BASE_CODE="${BASE_CODE:-584}"
+          BASE_NAME="$(sed -n 's/.*getOrElse("\([^"]*\)").*/\1/p' app/build.gradle | head -n1)"
+          BASE_NAME="${BASE_NAME:-5.8.4}"
+          BUILD_VERSION_CODE=$((BASE_CODE * 1000 + RUN_NUMBER))
+          BUILD_VERSION_NAME="${BASE_NAME}-${RUN_NUMBER}"
+          echo "BUILD_VERSION_NAME=${BUILD_VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "Building versionName=${BUILD_VERSION_NAME} (versionCode=${BUILD_VERSION_CODE})"
           CAP_TYPE="$(tr '[:lower:]' '[:upper:]' <<< "${BUILD_TYPE:0:1}")${BUILD_TYPE:1}"
           TASKS=()
           if [ "$FLAVOR" = "both" ] || [ "$FLAVOR" = "leanback" ]; then
@@ -212,7 +221,10 @@ jobs:
           if [ "$FLAVOR" = "both" ] || [ "$FLAVOR" = "mobile" ]; then
             TASKS+=(":app:assembleMobile${CAP_TYPE}")
           fi
-          EXTRA_ARGS=()
+          EXTRA_ARGS=(
+            "-PtvVersionCode=${BUILD_VERSION_CODE}"
+            "-PtvVersionName=${BUILD_VERSION_NAME}"
+          )
           if [ -n "$APP_ID_SUFFIX" ]; then
             if [[ "$APP_ID_SUFFIX" != .* ]]; then
               echo "::error::app_id_suffix must start with '.' (e.g. .mimi), got: $APP_ID_SUFFIX"
@@ -254,13 +266,12 @@ jobs:
           BUILD_TYPE: ${{ inputs.build_type }}
           INPUT_TAG: ${{ inputs.release_tag }}
           RUN_NUMBER: ${{ github.run_number }}
+          BUILD_VERSION_NAME: ${{ env.BUILD_VERSION_NAME }}
         run: |
-          VERSION_NAME="$(sed -n 's/.*versionName "\([^"]*\)".*/\1/p' app/build.gradle | head -n1)"
-          VERSION_NAME="${VERSION_NAME:-0.0.0}"
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           else
-            TAG="v${VERSION_NAME}-${RUN_NUMBER}"
+            TAG="v${BUILD_VERSION_NAME}"
           fi
           TITLE="${APP_NAME} ${TAG} (${BUILD_TYPE})"
           NOTES="FongMi/TV 5.8.4 (4843ef6) + 17 prebuilt lib-*.aar build #${RUN_NUMBER} (flavor: ${FLAVOR}, build_type: ${BUILD_TYPE})."
