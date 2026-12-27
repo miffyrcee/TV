@@ -2,7 +2,6 @@ package com.fongmi.android.tv.player;
 
 import androidx.annotation.NonNull;
 import androidx.media3.common.SimpleBasePlayer.State;
-import androidx.media3.common.TimeshiftTimeline;
 import androidx.media3.common.util.Clock;
 import androidx.media3.common.util.HandlerWrapper;
 

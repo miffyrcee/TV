@@ -229,12 +229,12 @@ jobs:
           FLAVOR: ${{ inputs.flavor }}
           BUILD_TYPE: ${{ inputs.build_type }}
         run: |
-          SAFE_NAME="$(python3 -c 'import os, re; s = re.sub(r"[\\/:*?\"<>|\r\n]+", "_", os.environ["APP_NAME"].strip()); print(s or "mimitv")')"
-          echo "ARTIFACT_NAME=${SAFE_NAME}-${FLAVOR}-${BUILD_TYPE}" >> "$GITHUB_ENV"
+          FILE_PREFIX="$(python3 -c 'import os, re; s = re.sub(r"[^A-Za-z0-9._-]+", "", os.environ["APP_NAME"].strip()); print(s.strip(".-_") or "MimiTV")')"
+          echo "ARTIFACT_NAME=${FILE_PREFIX}-${FLAVOR}-${BUILD_TYPE}" >> "$GITHUB_ENV"
           mkdir -p "$GITHUB_WORKSPACE/out_apks"
           find app/build/outputs/apk -name "*.apk" -type f | while read -r apk; do
             base="$(basename "$apk")"
-            cp "$apk" "$GITHUB_WORKSPACE/out_apks/${SAFE_NAME}-${base}"
+            cp "$apk" "$GITHUB_WORKSPACE/out_apks/${FILE_PREFIX}-${base}"
           done
           ls -la "$GITHUB_WORKSPACE/out_apks"
 
